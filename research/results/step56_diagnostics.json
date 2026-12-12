@@ -1,0 +1,227 @@
+{
+  "experiment": "step56_diagnostics",
+  "instruments": {
+    "EUR/USD": {
+      "bars": 12315,
+      "markov": {
+        "volatile_state": 1,
+        "share_volatile": 0.194,
+        "per_regime_strategy": {
+          "sma_5_20": {
+            "calm": {
+              "bars": 9922,
+              "mean_bar_return": -2.834460549334369e-05,
+              "sharpe": -0.052
+            },
+            "volatile": {
+              "bars": 2393,
+              "mean_bar_return": 5.4021089364931365e-05,
+              "sharpe": 0.0267
+            }
+          },
+          "sma_10_50": {
+            "calm": {
+              "bars": 9922,
+              "mean_bar_return": -1.6906370248700365e-05,
+              "sharpe": -0.0311
+            },
+            "volatile": {
+              "bars": 2393,
+              "mean_bar_return": 5.956579065701475e-05,
+              "sharpe": 0.0295
+            }
+          },
+          "sma_20_100": {
+            "calm": {
+              "bars": 9922,
+              "mean_bar_return": -5.8699035375403265e-06,
+              "sharpe": -0.0108
+            },
+            "volatile": {
+              "bars": 2393,
+              "mean_bar_return": 6.053868711019628e-05,
+              "sharpe": 0.03
+            }
+          },
+          "buy_and_hold": {
+            "calm": {
+              "bars": 9922,
+              "mean_bar_return": -1.858609864077869e-05,
+              "sharpe": -0.0342
+            },
+            "volatile": {
+              "bars": 2393,
+              "mean_bar_return": 8.886661481717815e-05,
+              "sharpe": 0.0438
+            }
+          }
+        },
+        "note": "Descriptive only (full-sample smoothed probs). Never a trading gate without a causal refit."
+      },
+      "spa_vs_zero": {
+        "pvalues": {
+          "lower": 0.128,
+          "consistent": 0.172,
+          "upper": 0.172
+        },
+        "best_candidate_pvalue": 0.172,
+        "interpretation": "p<0.05 only if best beats zero after multiple-testing correction"
+      },
+      "quantstats_sma_10_50": {
+        "sharpe": -0.01909611984109896,
+        "max_drawdown_pct": -15.76457418633087,
+        "cagr_pct": -0.03754831435978101,
+        "win_rate_pct": 49.13089748137637,
+        "profit_factor": 0.9962611664537718
+      }
+    },
+    "GBP/USD": {
+      "bars": 12318,
+      "markov": {
+        "volatile_state": 1,
+        "share_volatile": 0.239,
+        "per_regime_strategy": {
+          "sma_5_20": {
+            "calm": {
+              "bars": 9369,
+              "mean_bar_return": -2.2251584662458707e-05,
+              "sharpe": -0.0356
+            },
+            "volatile": {
+              "bars": 2949,
+              "mean_bar_return": 5.304435860629646e-05,
+              "sharpe": 0.0251
+            }
+          },
+          "sma_10_50": {
+            "calm": {
+              "bars": 9369,
+              "mean_bar_return": -2.0542793526365982e-05,
+              "sharpe": -0.033
+            },
+            "volatile": {
+              "bars": 2949,
+              "mean_bar_return": 1.6942113098268704e-05,
+              "sharpe": 0.008
+            }
+          },
+          "sma_20_100": {
+            "calm": {
+              "bars": 9369,
+              "mean_bar_return": -1.2554684595308965e-05,
+              "sharpe": -0.0202
+            },
+            "volatile": {
+              "bars": 2949,
+              "mean_bar_return": 1.4355493586279195e-06,
+              "sharpe": 0.0007
+            }
+          },
+          "buy_and_hold": {
+            "calm": {
+              "bars": 9369,
+              "mean_bar_return": -1.57422463022819e-05,
+              "sharpe": -0.0253
+            },
+            "volatile": {
+              "bars": 2949,
+              "mean_bar_return": 5.509611629720218e-05,
+              "sharpe": 0.026
+            }
+          }
+        },
+        "note": "Descriptive only (full-sample smoothed probs). Never a trading gate without a causal refit."
+      },
+      "spa_vs_zero": {
+        "pvalues": {
+          "lower": 0.359,
+          "consistent": 0.371,
+          "upper": 0.371
+        },
+        "best_candidate_pvalue": 0.371,
+        "interpretation": "p<0.05 only if best beats zero after multiple-testing correction"
+      },
+      "quantstats_sma_10_50": {
+        "sharpe": -0.15594575862502746,
+        "max_drawdown_pct": -13.936239228002279,
+        "cagr_pct": -0.2289137443280187,
+        "win_rate_pct": 49.04217709446683,
+        "profit_factor": 0.9710794634176363
+      }
+    },
+    "XAU/USD": {
+      "bars": 11457,
+      "markov": {
+        "volatile_state": 1,
+        "share_volatile": 0.14,
+        "per_regime_strategy": {
+          "sma_5_20": {
+            "calm": {
+              "bars": 9855,
+              "mean_bar_return": -0.028445640498160854,
+              "sharpe": -0.0038
+            },
+            "volatile": {
+              "bars": 1602,
+              "mean_bar_return": 2.2476882534527154,
+              "sharpe": 0.0686
+            }
+          },
+          "sma_10_50": {
+            "calm": {
+              "bars": 9855,
+              "mean_bar_return": 0.06049455879788176,
+              "sharpe": 0.0082
+            },
+            "volatile": {
+              "bars": 1602,
+              "mean_bar_return": 0.24519167934612995,
+              "sharpe": 0.0075
+            }
+          },
+          "sma_20_100": {
+            "calm": {
+              "bars": 9855,
+              "mean_bar_return": 0.24663381730403344,
+              "sharpe": 0.0334
+            },
+            "volatile": {
+              "bars": 1602,
+              "mean_bar_return": -0.5679137040613296,
+              "sharpe": -0.0173
+            }
+          },
+          "buy_and_hold": {
+            "calm": {
+              "bars": 9855,
+              "mean_bar_return": 0.29434593103912987,
+              "sharpe": 0.0398
+            },
+            "volatile": {
+              "bars": 1602,
+              "mean_bar_return": -1.1896405737944757,
+              "sharpe": -0.0362
+            }
+          }
+        },
+        "note": "Descriptive only (full-sample smoothed probs). Never a trading gate without a causal refit."
+      },
+      "spa_vs_zero": {
+        "pvalues": {
+          "lower": 0.761,
+          "consistent": 0.981,
+          "upper": 0.993
+        },
+        "best_candidate_pvalue": 0.981,
+        "interpretation": "p<0.05 only if best beats zero after multiple-testing correction"
+      },
+      "quantstats_sma_10_50": {
+        "sharpe": 0.10981703263458126,
+        "max_drawdown_pct": -26.952293422085884,
+        "cagr_pct": 0.43697396524622345,
+        "win_rate_pct": 50.03970705020736,
+        "profit_factor": 1.02228221867921
+      }
+    }
+  }
+}

@@ -4,3 +4,7 @@
 lightgbm>=4.3,<5
 scikit-learn>=1.5,<1.8
 pandas>=2.0
+arch>=7.0
+statsmodels>=0.14
+quantstats>=0.0.62
+ml4t-diagnostic>=0.2
