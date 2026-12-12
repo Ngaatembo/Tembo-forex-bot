@@ -20,6 +20,11 @@ while ((Get-Date) -lt $deadline) {
 }
 if ($url) {
     $url | Set-Content tunnel-url.txt
+    # Free forever link-keeper: a Desktop shortcut that always points at the
+    # CURRENT public link (quick-tunnel URLs change on restart; the shortcut
+    # is rewritten every launch, so double-clicking it always works).
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    "[InternetShortcut]`r`nURL=$url`r`n" | Set-Content "$desktop\Tembo (public link).url" -Encoding ASCII
     Write-Host "Tembo public link: $url" -ForegroundColor Green
 } else {
     Write-Host "Tunnel did not come up. See tunnel-err.log" -ForegroundColor Red
