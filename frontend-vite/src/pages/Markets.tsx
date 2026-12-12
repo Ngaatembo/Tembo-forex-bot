@@ -144,7 +144,7 @@ export default function Markets({ go }: { go: (r: string) => void }) {
             {isMock && (
               <Notice>
                 The backend is using its <span className="font-medium">mock</span> market data provider, so these prices are placeholders. Set
-                MARKET_DATA_PROVIDER=twelvedata on Render to show real prices.
+                Set MARKET_DATA_PROVIDER=deriv in .env.selfhost on this PC to show real prices.
               </Notice>
             )}
             <section className="rounded-2xl border border-line bg-panel p-4 sm:p-5">

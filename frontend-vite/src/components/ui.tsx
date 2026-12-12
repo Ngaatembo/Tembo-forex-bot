@@ -104,7 +104,7 @@ export function ErrorBlock({ error, onRetry }: { error: ApiError; onRetry?: () =
     error.kind === 'network'
       ? 'The server may be asleep or your connection dropped. Try again in a moment.'
       : error.kind === 'timeout'
-        ? 'The free Render server can take up to a minute to wake up.'
+        ? 'Tembo on this PC may still be starting (Docker). Try again in a few seconds.'
         : null;
   return (
     <div className="flex items-start gap-3 rounded-xl border border-down/25 bg-down-soft/60 p-3 text-sm">

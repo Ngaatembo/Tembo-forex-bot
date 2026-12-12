@@ -17,8 +17,8 @@ export class ApiError extends Error {
   }
 }
 
-// Render's free tier sleeps after inactivity; the first request can take
-// ~30-60s while it wakes. We allow a long timeout and retry network failures.
+// Self-hosted on this PC: Docker may still be starting on first load, so we
+// allow a long timeout and retry network failures.
 const TIMEOUT_MS = 70_000;
 const CACHE_TTL_MS = 60_000;
 

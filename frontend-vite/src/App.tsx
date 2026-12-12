@@ -135,7 +135,7 @@ export default function App() {
           </div>
           {waking && (
             <div className="border-t border-warn/20 bg-warn-soft/70 px-4 py-1.5 text-center text-[11px] text-warn">
-              The free Render server was asleep. It usually wakes in 30–60 seconds, and the data will load by itself.
+              Tembo is starting up on this PC (Docker). It usually takes a few seconds, and the data will load by itself.
             </div>
           )}
         </header>

@@ -111,7 +111,7 @@ export default function News() {
               <Notice tone="bad">{news.data.error}</Notice>
             ) : !news.data?.items.length ? (
               <Empty title="No headlines">
-                {news.data?.status === 'DEMO' ? 'The backend news provider is in demo mode. Connect Finnhub on Render to see real headlines.' : 'Nothing relevant right now.'}
+                {news.data?.status === 'DEMO' ? 'The backend news provider is in demo mode (mock). Set NEWS_PROVIDER on this PC to fetch real headlines.' : 'Nothing relevant right now.'}
               </Empty>
             ) : (
               <ul className="space-y-4">
