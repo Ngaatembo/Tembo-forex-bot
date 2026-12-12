@@ -40,3 +40,9 @@ tools/
 tunnel-url.txt
 tunnel-out.log
 tunnel-err.log
+research/h1_history/
+research/dukascopy_cache/
+test_*.bi5
+test_h*.bi5
+stooq_h.csv
+yahoo.json

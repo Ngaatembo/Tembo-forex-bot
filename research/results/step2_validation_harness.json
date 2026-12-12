@@ -1,0 +1,140 @@
+{
+  "experiment": "step2_yahoo_harness",
+  "registry_bootstrap": {
+    "added": 0,
+    "total_trials": 63,
+    "note": "Registry floor. True historical N >= this count."
+  },
+  "instruments": {
+    "EUR/USD": {
+      "bars": 12315,
+      "period": "2024-12-12T00:00:00+00:00..2026-12-11T22:00:00+00:00",
+      "pbo_cscv": 0.03968253968253968,
+      "candidates": {
+        "sma_5_20": {
+          "full_sample_sharpe": -0.0121,
+          "cpcv_fold_sharpe_mean": -0.0131,
+          "cpcv_positive_fold_fraction": 0.022
+        },
+        "sma_10_50": {
+          "full_sample_sharpe": -0.002,
+          "cpcv_fold_sharpe_mean": -0.0032,
+          "cpcv_positive_fold_fraction": 0.489
+        },
+        "sma_20_100": {
+          "full_sample_sharpe": 0.0069,
+          "cpcv_fold_sharpe_mean": 0.0071,
+          "cpcv_positive_fold_fraction": 0.644
+        },
+        "leaky_sma_10_50": {
+          "full_sample_sharpe": 0.0203,
+          "cpcv_fold_sharpe_mean": 0.0195,
+          "cpcv_positive_fold_fraction": 0.933
+        },
+        "buy_and_hold": {
+          "full_sample_sharpe": 0.0023,
+          "cpcv_fold_sharpe_mean": 0.0,
+          "cpcv_positive_fold_fraction": 0.533
+        }
+      }
+    },
+    "GBP/USD": {
+      "bars": 12318,
+      "period": "2024-12-12T00:00:00+00:00..2026-12-11T22:00:00+00:00",
+      "pbo_cscv": 0.0,
+      "candidates": {
+        "sma_5_20": {
+          "full_sample_sharpe": -0.0036,
+          "cpcv_fold_sharpe_mean": -0.004,
+          "cpcv_positive_fold_fraction": 0.444
+        },
+        "sma_10_50": {
+          "full_sample_sharpe": -0.0099,
+          "cpcv_fold_sharpe_mean": -0.0099,
+          "cpcv_positive_fold_fraction": 0.267
+        },
+        "sma_20_100": {
+          "full_sample_sharpe": -0.0079,
+          "cpcv_fold_sharpe_mean": -0.0074,
+          "cpcv_positive_fold_fraction": 0.289
+        },
+        "leaky_sma_10_50": {
+          "full_sample_sharpe": 0.0146,
+          "cpcv_fold_sharpe_mean": 0.0144,
+          "cpcv_positive_fold_fraction": 0.911
+        },
+        "buy_and_hold": {
+          "full_sample_sharpe": 0.001,
+          "cpcv_fold_sharpe_mean": 0.0004,
+          "cpcv_positive_fold_fraction": 0.444
+        }
+      }
+    },
+    "XAU/USD": {
+      "bars": 11457,
+      "period": "2024-12-12T05:00:00+00:00..2026-12-11T21:00:00+00:00",
+      "pbo_cscv": 0.05555555555555555,
+      "candidates": {
+        "sma_5_20": {
+          "full_sample_sharpe": 0.0206,
+          "cpcv_fold_sharpe_mean": 0.0227,
+          "cpcv_positive_fold_fraction": 0.978
+        },
+        "sma_10_50": {
+          "full_sample_sharpe": 0.0061,
+          "cpcv_fold_sharpe_mean": 0.007,
+          "cpcv_positive_fold_fraction": 0.711
+        },
+        "sma_20_100": {
+          "full_sample_sharpe": 0.0094,
+          "cpcv_fold_sharpe_mean": 0.0112,
+          "cpcv_positive_fold_fraction": 0.844
+        },
+        "leaky_sma_10_50": {
+          "full_sample_sharpe": 0.0258,
+          "cpcv_fold_sharpe_mean": 0.0267,
+          "cpcv_positive_fold_fraction": 1.0
+        },
+        "buy_and_hold": {
+          "full_sample_sharpe": 0.0062,
+          "cpcv_fold_sharpe_mean": 0.0077,
+          "cpcv_positive_fold_fraction": 0.578
+        }
+      }
+    }
+  },
+  "trial_count_used_for_dsr": 78,
+  "deflated_sharpe": {
+    "EUR/USD:sma_5_20": 0.0,
+    "EUR/USD:sma_10_50": 0.0004,
+    "EUR/USD:sma_20_100": 0.0093,
+    "EUR/USD:leaky_sma_10_50": 0.1909,
+    "EUR/USD:buy_and_hold": 0.002,
+    "GBP/USD:sma_5_20": 0.0002,
+    "GBP/USD:sma_10_50": 0.0,
+    "GBP/USD:sma_20_100": 0.0,
+    "GBP/USD:leaky_sma_10_50": 0.067,
+    "GBP/USD:buy_and_hold": 0.0013,
+    "XAU/USD:sma_5_20": 0.2081,
+    "XAU/USD:sma_10_50": 0.0092,
+    "XAU/USD:sma_20_100": 0.0225,
+    "XAU/USD:leaky_sma_10_50": 0.4018,
+    "XAU/USD:buy_and_hold": 0.0099
+  },
+  "harness_checks": {
+    "EUR/USD": {
+      "leaky_inflates_vs_honest": true,
+      "best_candidate_dsr": 0.1909
+    },
+    "GBP/USD": {
+      "leaky_inflates_vs_honest": true,
+      "best_candidate_dsr": 0.067
+    },
+    "XAU/USD": {
+      "leaky_inflates_vs_honest": true,
+      "best_candidate_dsr": 0.4018
+    }
+  },
+  "classification": "HARNESS_OK_NO_EDGE",
+  "note": "2y Yahoo H1 (XAU=GC=F futures proxy). DSR uses registry trial count incl. Step-1/2 trials. No candidate passing selection-aware deflation = no validated edge."
+}
