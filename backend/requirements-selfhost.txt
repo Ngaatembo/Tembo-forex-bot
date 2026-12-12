@@ -1,0 +1,17 @@
+# Slim runtime deps for self-hosting. vectorbt/backtrader from requirements.txt
+# are not imported anywhere in backend/app, so they are omitted here to keep
+# the image/build fast. Full pinned list stays in requirements.txt for research.
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pydantic-settings==2.5.2
+sqlalchemy[asyncio]==2.0.35
+asyncpg==0.29.0
+alembic==1.13.2
+python-jose[cryptography]==3.3.0
+cryptography>=41
+passlib[bcrypt]==1.7.4
+pandas==2.2.2
+numpy==1.26.4
+httpx==0.27.2
+websockets==13.1

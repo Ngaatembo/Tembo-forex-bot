@@ -35,3 +35,8 @@ build/
 # provenance JSON files are small and could be committed separately
 # if useful, but the raw CSVs themselves stay out of git.
 research/data/post_2022/*.csv
+.env.selfhost
+tools/
+tunnel-url.txt
+tunnel-out.log
+tunnel-err.log

@@ -1,0 +1,45 @@
+# Tembo self-hosted on this PC. No expiring free-tier API keys in the path:
+# market data = Deriv public WebSocket, calendar = built-in static provider,
+# news = mock (empty) until an RSS provider is added, DB = local Postgres.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tembo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.selfhost}
+      POSTGRES_DB: tembo
+    volumes:
+      - tembo-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tembo -d tembo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.selfhost
+    env_file: .env.selfhost
+    environment:
+      DATABASE_URL: postgresql+asyncpg://tembo:${POSTGRES_PASSWORD}@db:5432/tembo
+    volumes:
+      # Research artifacts (trial registry, harness reports) persist on the host.
+      - ./research:/research
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend-vite
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  tembo-db:

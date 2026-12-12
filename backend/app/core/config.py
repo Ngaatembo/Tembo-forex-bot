@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # when a signal is forming, then the confirmed result after the close.
     enable_alerts: bool = True
     enable_shadow_tracking: bool = True
+    # Background Trade Companion watcher: evaluates OPEN plans even when no
+    # dashboard page is open, records guidance changes, alerts on key ones.
+    enable_companion_watcher: bool = True
+    companion_watch_interval_seconds: int = 60
     alerts_vapid_subject: str = "https://tembobot.ngaatendwew.workers.dev"
     mt5_bridge_url: Optional[str] = None
     mt5_bridge_token: Optional[str] = None

@@ -15,7 +15,7 @@ from sqlalchemy import text
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import admin_data, alerts, backtest, decisions, deriv, health, market_data, markets, news, paper_trading, research, shadow, strategy, technical_analysis, reliability, strategy_health
+from app.api.routes import admin_data, alerts, backtest, companion, decisions, deriv, health, market_data, markets, news, paper_trading, research, shadow, strategy, technical_analysis, reliability, strategy_health
 from app.api.routes.live import router as live_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -145,9 +145,20 @@ async def lifespan(_: FastAPI):
         from app.research.shadow_store import shadow_loop
 
         shadow_task = asyncio.create_task(shadow_loop())
+    companion_task = None
+    if settings.enable_companion_watcher:
+        from app.companion.watcher import companion_loop
+
+        companion_task = asyncio.create_task(companion_loop())
     try:
         yield
     finally:
+        if companion_task is not None:
+            companion_task.cancel()
+            try:
+                await companion_task
+            except asyncio.CancelledError:
+                pass
         if shadow_task is not None:
             shadow_task.cancel()
             try:
@@ -206,6 +217,7 @@ app.include_router(research.router)
 app.include_router(decisions.router)
 app.include_router(paper_trading.router)
 app.include_router(news.router)
+app.include_router(companion.router)
 app.include_router(admin_data.router)
 app.include_router(reliability.router)
 app.include_router(strategy_health.router)

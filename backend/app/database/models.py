@@ -229,6 +229,41 @@ class PaperRuntimeTrade(Base):
     candidate_config_id: Mapped[str] = mapped_column(String, nullable=False)
 
 
+class TradeCompanionPlan(Base):
+    """A human-declared trade plan Tembo supports through its life. Advisory only:
+    creating/evaluating/closing a plan never contacts a broker."""
+    __tablename__ = "trade_companion_plans"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    instrument: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    timeframe: Mapped[str] = mapped_column(String, nullable=False, default="h1")
+    direction: Mapped[str] = mapped_column(String, nullable=False)  # BUY | SELL
+    entry_price: Mapped[float] = mapped_column(Float, nullable=False)
+    stop_loss: Mapped[float] = mapped_column(Float, nullable=False)
+    take_profit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk_pct: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    thesis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="OPEN", index=True)  # OPEN | CLOSED
+    exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    r_multiple: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TradeCompanionEvent(Base):
+    """One recorded guidance change from the background companion watcher."""
+    __tablename__ = "trade_companion_events"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("trade_companion_plans.id"), nullable=False, index=True)
+    instrument: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    headline: Mapped[str] = mapped_column(Text, nullable=False)
+    r_multiple: Mapped[float | None] = mapped_column(Float, nullable=True)
+    current_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    suggested_stop: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, index=True)
+
+
 class AppSetting(Base):
     """Small key/value store for server-generated settings (e.g. the Web Push VAPID key)."""
     __tablename__ = "app_settings"

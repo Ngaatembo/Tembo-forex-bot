@@ -1,0 +1,229 @@
+{
+  "experiment": "step1_validation_harness",
+  "registry_bootstrap": {
+    "added": 48,
+    "total_trials": 48,
+    "note": "Registry floor. True historical N >= this count."
+  },
+  "embargo_bars": 24,
+  "instruments": {
+    "EUR/USD": {
+      "candles": 1403,
+      "candidates": {
+        "sma_5_20": {
+          "full_sample_sharpe": -0.0245,
+          "cpcv_fold_sharpe_mean": -0.0258,
+          "cpcv_fold_sharpe_median": -0.0272,
+          "cpcv_fold_sharpe_min": -0.1187,
+          "cpcv_positive_fold_fraction": 0.333,
+          "mean_return_bar_ci95": [
+            -5.8776925820256506e-05,
+            1.640263908701725e-05
+          ]
+        },
+        "sma_10_50": {
+          "full_sample_sharpe": -0.0063,
+          "cpcv_fold_sharpe_mean": -0.0057,
+          "cpcv_fold_sharpe_median": -0.021,
+          "cpcv_fold_sharpe_min": -0.1801,
+          "cpcv_positive_fold_fraction": 0.467,
+          "mean_return_bar_ci95": [
+            -5.973751783166867e-05,
+            4.209753922967185e-05
+          ]
+        },
+        "sma_20_100": {
+          "full_sample_sharpe": -0.0195,
+          "cpcv_fold_sharpe_mean": -0.0195,
+          "cpcv_fold_sharpe_median": -0.0101,
+          "cpcv_fold_sharpe_min": -0.1486,
+          "cpcv_positive_fold_fraction": 0.4,
+          "mean_return_bar_ci95": [
+            -5.824928673323874e-05,
+            2.1212731811696927e-05
+          ]
+        },
+        "leaky_sma_10_50": {
+          "full_sample_sharpe": 0.0022,
+          "cpcv_fold_sharpe_mean": 0.0036,
+          "cpcv_fold_sharpe_median": 0.0298,
+          "cpcv_fold_sharpe_min": -0.2076,
+          "cpcv_positive_fold_fraction": 0.622,
+          "mean_return_bar_ci95": [
+            -6.18737517831674e-05,
+            5.582810271041245e-05
+          ]
+        },
+        "buy_and_hold": {
+          "full_sample_sharpe": -0.0598,
+          "cpcv_fold_sharpe_mean": -0.0625,
+          "cpcv_fold_sharpe_median": -0.0613,
+          "cpcv_fold_sharpe_min": -0.19,
+          "cpcv_positive_fold_fraction": 0.156,
+          "mean_return_bar_ci95": [
+            -8.072788873038476e-05,
+            -1.7709878744650443e-05
+          ]
+        }
+      },
+      "pbo_cscv": 0.7142857142857143
+    },
+    "GBP/USD": {
+      "candles": 1403,
+      "candidates": {
+        "sma_5_20": {
+          "full_sample_sharpe": 0.0012,
+          "cpcv_fold_sharpe_mean": 0.0013,
+          "cpcv_fold_sharpe_median": -0.0047,
+          "cpcv_fold_sharpe_min": -0.0413,
+          "cpcv_positive_fold_fraction": 0.422,
+          "mean_return_bar_ci95": [
+            -3.939229671897205e-05,
+            4.4094151212552816e-05
+          ]
+        },
+        "sma_10_50": {
+          "full_sample_sharpe": -0.0301,
+          "cpcv_fold_sharpe_mean": -0.0271,
+          "cpcv_fold_sharpe_median": -0.0442,
+          "cpcv_fold_sharpe_min": -0.1978,
+          "cpcv_positive_fold_fraction": 0.444,
+          "mean_return_bar_ci95": [
+            -8.466761768901655e-05,
+            2.815763195435072e-05
+          ]
+        },
+        "sma_20_100": {
+          "full_sample_sharpe": -0.0353,
+          "cpcv_fold_sharpe_mean": -0.0343,
+          "cpcv_fold_sharpe_median": -0.024,
+          "cpcv_fold_sharpe_min": -0.1859,
+          "cpcv_positive_fold_fraction": 0.356,
+          "mean_return_bar_ci95": [
+            -8.961911554921636e-05,
+            2.3632845934379264e-05
+          ]
+        },
+        "leaky_sma_10_50": {
+          "full_sample_sharpe": -0.0126,
+          "cpcv_fold_sharpe_mean": -0.01,
+          "cpcv_fold_sharpe_median": -0.0192,
+          "cpcv_fold_sharpe_min": -0.1633,
+          "cpcv_positive_fold_fraction": 0.444,
+          "mean_return_bar_ci95": [
+            -6.554832382310886e-05,
+            4.154885877318057e-05
+          ]
+        },
+        "buy_and_hold": {
+          "full_sample_sharpe": -0.0373,
+          "cpcv_fold_sharpe_mean": -0.0389,
+          "cpcv_fold_sharpe_median": -0.0465,
+          "cpcv_fold_sharpe_min": -0.1663,
+          "cpcv_positive_fold_fraction": 0.244,
+          "mean_return_bar_ci95": [
+            -8.211269614835981e-05,
+            1.5466654778887517e-05
+          ]
+        }
+      },
+      "pbo_cscv": 0.6507936507936508
+    },
+    "XAU/USD": {
+      "candles": 1348,
+      "candidates": {
+        "sma_5_20": {
+          "full_sample_sharpe": 0.0304,
+          "cpcv_fold_sharpe_mean": 0.0274,
+          "cpcv_fold_sharpe_median": 0.0232,
+          "cpcv_fold_sharpe_min": -0.104,
+          "cpcv_positive_fold_fraction": 0.689,
+          "mean_return_bar_ci95": [
+            -0.3161782665181946,
+            1.088050668151448
+          ]
+        },
+        "sma_10_50": {
+          "full_sample_sharpe": -0.0144,
+          "cpcv_fold_sharpe_mean": -0.0152,
+          "cpcv_fold_sharpe_median": -0.025,
+          "cpcv_fold_sharpe_min": -0.1128,
+          "cpcv_positive_fold_fraction": 0.378,
+          "mean_return_bar_ci95": [
+            -0.7528258166295473,
+            0.46909224201930183
+          ]
+        },
+        "sma_20_100": {
+          "full_sample_sharpe": 0.0143,
+          "cpcv_fold_sharpe_mean": 0.0148,
+          "cpcv_fold_sharpe_median": 0.005,
+          "cpcv_fold_sharpe_min": -0.0846,
+          "cpcv_positive_fold_fraction": 0.556,
+          "mean_return_bar_ci95": [
+            -0.32928192279138385,
+            0.7417515775798093
+          ]
+        },
+        "leaky_sma_10_50": {
+          "full_sample_sharpe": 0.0053,
+          "cpcv_fold_sharpe_mean": 0.007,
+          "cpcv_fold_sharpe_median": 0.0097,
+          "cpcv_fold_sharpe_min": -0.1064,
+          "cpcv_positive_fold_fraction": 0.533,
+          "mean_return_bar_ci95": [
+            -0.555937546399403,
+            0.7324523942093542
+          ]
+        },
+        "buy_and_hold": {
+          "full_sample_sharpe": -0.0386,
+          "cpcv_fold_sharpe_mean": -0.0413,
+          "cpcv_fold_sharpe_median": -0.0473,
+          "cpcv_fold_sharpe_min": -0.1748,
+          "cpcv_positive_fold_fraction": 0.311,
+          "mean_return_bar_ci95": [
+            -1.0464218634001485,
+            0.07980753526354883
+          ]
+        }
+      },
+      "pbo_cscv": 0.5357142857142857
+    }
+  },
+  "trial_count_used_for_dsr": 63,
+  "sr_variance_across_candidates": 0.0005560991220650369,
+  "deflated_sharpe": {
+    "EUR/USD:sma_5_20": 0.0015,
+    "EUR/USD:sma_10_50": 0.0101,
+    "EUR/USD:sma_20_100": 0.0024,
+    "EUR/USD:leaky_sma_10_50": 0.0226,
+    "EUR/USD:buy_and_hold": 0.0,
+    "GBP/USD:sma_5_20": 0.0205,
+    "GBP/USD:sma_10_50": 0.0006,
+    "GBP/USD:sma_20_100": 0.0003,
+    "GBP/USD:leaky_sma_10_50": 0.0052,
+    "GBP/USD:buy_and_hold": 0.0002,
+    "XAU/USD:sma_5_20": 0.1752,
+    "XAU/USD:sma_10_50": 0.005,
+    "XAU/USD:sma_20_100": 0.0639,
+    "XAU/USD:leaky_sma_10_50": 0.032,
+    "XAU/USD:buy_and_hold": 0.0003
+  },
+  "harness_checks": {
+    "EUR/USD": {
+      "leaky_inflates_vs_honest": true,
+      "best_candidate_dsr": 0.0226
+    },
+    "GBP/USD": {
+      "leaky_inflates_vs_honest": true,
+      "best_candidate_dsr": 0.0205
+    },
+    "XAU/USD": {
+      "leaky_inflates_vs_honest": true,
+      "best_candidate_dsr": 0.1752
+    }
+  },
+  "classification": "HARNESS_OK_NO_EDGE",
+  "note": "HARNESS_OK_NO_EDGE = the harness works (it exposes the leaky variant) and no candidate survives selection-aware deflation. That is the expected, honest result for these families on this data \u2014 not a trading signal."
+}
