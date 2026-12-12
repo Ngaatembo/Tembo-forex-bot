@@ -1,0 +1,107 @@
+{
+  "experiment": "step3_lightgbm",
+  "versions": {
+    "lightgbm": "4.7.0",
+    "scikit-learn": "1.7.2",
+    "pandas": "2.2.2"
+  },
+  "instruments": {
+    "EUR/USD": {
+      "bars": 12315,
+      "folds_used": 45,
+      "candidates": {
+        "lightgbm": {
+          "full_sample_sharpe_oof": -0.0513,
+          "cpcv_fold_sharpe_mean": -0.0521
+        },
+        "logistic": {
+          "full_sample_sharpe_oof": -0.0237,
+          "cpcv_fold_sharpe_mean": -0.0253
+        },
+        "sma_10_50": {
+          "full_sample_sharpe_oof": -0.0027,
+          "cpcv_fold_sharpe_mean": null
+        },
+        "zero_signal": {
+          "full_sample_sharpe_oof": 0.0,
+          "cpcv_fold_sharpe_mean": null
+        }
+      },
+      "pbo_cscv": 0.0873015873015873
+    },
+    "GBP/USD": {
+      "bars": 12318,
+      "folds_used": 45,
+      "candidates": {
+        "lightgbm": {
+          "full_sample_sharpe_oof": -0.0534,
+          "cpcv_fold_sharpe_mean": -0.0534
+        },
+        "logistic": {
+          "full_sample_sharpe_oof": -0.0221,
+          "cpcv_fold_sharpe_mean": -0.0227
+        },
+        "sma_10_50": {
+          "full_sample_sharpe_oof": -0.0087,
+          "cpcv_fold_sharpe_mean": null
+        },
+        "zero_signal": {
+          "full_sample_sharpe_oof": 0.0,
+          "cpcv_fold_sharpe_mean": null
+        }
+      },
+      "pbo_cscv": 0.007936507936507936
+    },
+    "XAU/USD": {
+      "bars": 11457,
+      "folds_used": 45,
+      "candidates": {
+        "lightgbm": {
+          "full_sample_sharpe_oof": -0.0241,
+          "cpcv_fold_sharpe_mean": -0.0242
+        },
+        "logistic": {
+          "full_sample_sharpe_oof": -0.0053,
+          "cpcv_fold_sharpe_mean": -0.0039
+        },
+        "sma_10_50": {
+          "full_sample_sharpe_oof": 0.0064,
+          "cpcv_fold_sharpe_mean": null
+        },
+        "zero_signal": {
+          "full_sample_sharpe_oof": 0.0,
+          "cpcv_fold_sharpe_mean": null
+        }
+      },
+      "pbo_cscv": 0.07936507936507936
+    }
+  },
+  "trial_count_used_for_dsr": 91,
+  "deflated_sharpe": {
+    "EUR/USD:lightgbm": 0.0,
+    "GBP/USD:lightgbm": 0.0,
+    "XAU/USD:lightgbm": 0.0
+  },
+  "verdicts": {
+    "EUR/USD": {
+      "lightgbm_beats_logistic_cpcv": false,
+      "lightgbm_dsr": 0.0,
+      "pbo": 0.0873015873015873,
+      "PASS": false
+    },
+    "GBP/USD": {
+      "lightgbm_beats_logistic_cpcv": false,
+      "lightgbm_dsr": 0.0,
+      "pbo": 0.007936507936507936,
+      "PASS": false
+    },
+    "XAU/USD": {
+      "lightgbm_beats_logistic_cpcv": false,
+      "lightgbm_dsr": 0.0,
+      "pbo": 0.07936507936507936,
+      "PASS": false
+    }
+  },
+  "classification": "NO_VALIDATED_EDGE",
+  "note": "Frozen pre-registered config; no tuning. FAIL = feature search stays frozen per pre-registration."
+}

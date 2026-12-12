@@ -1,0 +1,6 @@
+# Research-only dependencies (Step 3+). Not needed by the live API/companion.
+# Pinned ranges verified against Python 3.12 wheels. Installed versions are
+# recorded in every harness output JSON.
+lightgbm>=4.3,<5
+scikit-learn>=1.5,<1.8
+pandas>=2.0
