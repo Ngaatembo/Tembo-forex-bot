@@ -35,7 +35,15 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="Unauthorized.")
 
 
+_CONNECTED = False
+_CONNECT_ERROR: str | None = None
+
+
 def connect_terminal() -> None:
+    """Connect if the terminal is installed/logged in; otherwise stay up in
+    degraded mode so Tembo can honestly report 'MT5 not connected' instead
+    of the whole bridge being down."""
+    global _CONNECTED, _CONNECT_ERROR
     kwargs = {}
     if MT5_LOGIN:
         kwargs["login"] = int(MT5_LOGIN)
@@ -44,9 +52,20 @@ def connect_terminal() -> None:
     if MT5_SERVER:
         kwargs["server"] = MT5_SERVER
 
-    initialized = mt5.initialize(MT5_PATH, **kwargs) if MT5_PATH else mt5.initialize(**kwargs)
+    try:
+        initialized = mt5.initialize(MT5_PATH, **kwargs) if MT5_PATH else mt5.initialize(**kwargs)
+    except Exception as exc:  # terminal binary missing entirely
+        _CONNECTED, _CONNECT_ERROR = False, f"MT5 terminal unavailable: {exc}"
+        return
     if not initialized:
-        raise RuntimeError(f"MetaTrader 5 initialize failed: {mt5.last_error()}")
+        _CONNECTED, _CONNECT_ERROR = False, f"MetaTrader 5 initialize failed: {mt5.last_error()}"
+        return
+    _CONNECTED, _CONNECT_ERROR = True, None
+
+
+def require_connected() -> None:
+    if not _CONNECTED:
+        raise HTTPException(status_code=503, detail=f"MT5 not connected: {_CONNECT_ERROR}")
 
 
 @asynccontextmanager
@@ -64,25 +83,78 @@ app = FastAPI(
 )
 
 
-@app.get("/health", dependencies=[Depends(require_token)])
-def health() -> dict:
-    terminal = mt5.terminal_info()
-    account = mt5.account_info()
-    if terminal is None or account is None:
-        raise HTTPException(status_code=503, detail=f"MT5 information unavailable: {mt5.last_error()}")
-
+def _account_payload(account) -> dict:
+    # trade_mode: 0=demo, 1=contest, 2=real (MT5 ENUM_ACCOUNT_TRADE_MODE)
+    mode = {0: "DEMO", 1: "CONTEST", 2: "REAL"}.get(int(account.trade_mode), "UNKNOWN")
     return {
-        "status": "ok",
-        "terminal_connected": True,
-        "terminal_version": list(mt5.version()) if mt5.version() else None,
-        "account_login": int(account.login),
-        "account_server": account.server,
+        "login": int(account.login),
+        "server": account.server,
+        "name": account.name,
+        "currency": account.currency,
+        "balance": float(account.balance),
+        "equity": float(account.equity),
+        "margin": float(account.margin),
+        "margin_free": float(account.margin_free),
+        "margin_level": float(account.margin_level) if account.margin_level not in (0, 0.0) else None,
+        "leverage": int(account.leverage),
+        "trade_mode": mode,
         "trade_allowed": bool(account.trade_allowed),
     }
 
 
+@app.get("/health", dependencies=[Depends(require_token)])
+def health() -> dict:
+    if not _CONNECTED:
+        return {"status": "degraded", "terminal_connected": False, "detail": _CONNECT_ERROR}
+    terminal = mt5.terminal_info()
+    account = mt5.account_info()
+    if terminal is None or account is None:
+        return {"status": "degraded", "terminal_connected": False,
+                "detail": f"MT5 information unavailable: {mt5.last_error()}"}
+    return {
+        "status": "ok",
+        "terminal_connected": True,
+        "terminal_version": list(mt5.version()) if mt5.version() else None,
+        "account": _account_payload(account),
+    }
+
+
+@app.get("/account", dependencies=[Depends(require_token)])
+def account() -> dict:
+    require_connected()
+    info = mt5.account_info()
+    if info is None:
+        raise HTTPException(status_code=503, detail=f"MT5 account unavailable: {mt5.last_error()}")
+    return _account_payload(info)
+
+
+@app.get("/positions", dependencies=[Depends(require_token)])
+def positions() -> dict:
+    """Open positions only. Read-only: this bridge can never place/modify/close orders."""
+    require_connected()
+    rows = mt5.positions_get() or []
+    result = []
+    for p in rows:
+        result.append({
+            "ticket": int(p.ticket),
+            "symbol": p.symbol,
+            "type": "BUY" if int(p.type) == 0 else "SELL",  # POSITION_TYPE_BUY=0, SELL=1
+            "volume": float(p.volume),
+            "price_open": float(p.price_open),
+            "price_current": float(p.price_current),
+            "stop_loss": float(p.sl),
+            "take_profit": float(p.tp),
+            "profit": float(p.profit),
+            "swap": float(p.swap),
+            "comment": p.comment or "",
+            "time": int(p.time),
+        })
+    return {"positions": result, "count": len(result)}
+
+
 @app.get("/price", dependencies=[Depends(require_token)])
 def price(symbol: str = Query(..., min_length=1)) -> dict:
+    require_connected()
     if not mt5.symbol_select(symbol, True):
         raise HTTPException(status_code=404, detail=f"MT5 symbol unavailable: {symbol}")
 
@@ -105,6 +177,7 @@ def candles(
     timeframe: str = Query(..., pattern="^(M5|M15|H1|H4|D1)$"),
     limit: int = Query(default=500, ge=1, le=5000),
 ) -> dict:
+    require_connected()
     if timeframe not in TIMEFRAMES:
         raise HTTPException(status_code=400, detail=f"Unsupported timeframe: {timeframe}")
 

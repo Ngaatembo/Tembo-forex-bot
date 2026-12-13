@@ -1,3 +1,4 @@
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
-MetaTrader5==5.0.29
+# 5.0.29 (old pin) is no longer published; current wheels are 5.0.6xxx for Python 3.12.
+MetaTrader5>=5.0.6231,<5.1

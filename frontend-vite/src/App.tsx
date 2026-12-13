@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { LayoutDashboard, Scale, CandlestickChart, Wallet, FlaskConical, Newspaper, ShieldCheck, HeartHandshake } from 'lucide-react';
+import { LayoutDashboard, Scale, CandlestickChart, Wallet, FlaskConical, Newspaper, ShieldCheck, HeartHandshake, Terminal } from 'lucide-react';
 import { API_BASE_URL, onWakeChange, useApi } from './lib/api';
 import type { Health } from './lib/types';
 import { Dot } from './components/ui';
@@ -10,14 +10,16 @@ import Paper from './pages/Paper';
 import Research from './pages/Research';
 import News from './pages/News';
 import Companion from './pages/Companion';
+import Mt5 from './pages/Mt5';
 
-type RouteKey = 'overview' | 'decisions' | 'markets' | 'companion' | 'paper' | 'research' | 'news';
+type RouteKey = 'overview' | 'decisions' | 'markets' | 'companion' | 'mt5' | 'paper' | 'research' | 'news';
 
 const ROUTES: { key: RouteKey; label: string; short: string; icon: ComponentType<{ className?: string }>; page: ComponentType<{ go: (r: string) => void }> }[] = [
   { key: 'overview', label: 'Overview', short: 'Home', icon: LayoutDashboard, page: Overview },
   { key: 'decisions', label: 'Decisions', short: 'Decide', icon: Scale, page: Decisions },
   { key: 'markets', label: 'Markets', short: 'Markets', icon: CandlestickChart, page: Markets },
   { key: 'companion', label: 'Trade Companion', short: 'Companion', icon: HeartHandshake, page: Companion },
+  { key: 'mt5', label: 'MT5 live', short: 'MT5', icon: Terminal, page: Mt5 },
   { key: 'paper', label: 'Paper account', short: 'Paper', icon: Wallet, page: Paper },
   { key: 'research', label: 'Research', short: 'Research', icon: FlaskConical, page: Research },
   { key: 'news', label: 'News & calendar', short: 'News', icon: Newspaper, page: News },
@@ -147,7 +149,7 @@ export default function App() {
 
       {/* Mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-ink/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-7">
+        <div className="mx-auto grid max-w-lg grid-cols-8">
           {ROUTES.map((r) => {
             const active = r.key === route;
             return (

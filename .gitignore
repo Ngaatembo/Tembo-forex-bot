@@ -46,3 +46,8 @@ test_*.bi5
 test_h*.bi5
 stooq_h.csv
 yahoo.json
+bridge/.env
+bridge/.venv/
+bridge-token.txt
+bridge-out.log
+bridge-err.log

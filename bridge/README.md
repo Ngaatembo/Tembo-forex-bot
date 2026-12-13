@@ -8,9 +8,11 @@ Architecture
 Tembo Render backend -> HTTPS -> this bridge -> MetaTrader 5 terminal -> DEMO account
 
 The first version is deliberately read-only:
-- /health
+- /health (degraded payload instead of crashing when MT5 is not open)
 - /price
 - /candles
+- /account (balance/equity/margin/leverage/trade-mode DEMO|REAL badge)
+- /positions (live open positions)
 
 There is no order-placement endpoint yet.
 

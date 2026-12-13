@@ -14,6 +14,13 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep 4
 }
 & .\start-tunnel.ps1
+# MT5 bridge (read-only, beside the MT5 terminal) — best-effort, never blocks Tembo.
+if (Test-Path "bridge\.venv\Scripts\python.exe") {
+    Start-Process powershell -ArgumentList "-ExecutionPolicy","Bypass","-File","bridge\start-mt5-bridge.ps1" `
+        -WorkingDirectory "$PSScriptRoot" -WindowStyle Hidden `
+        -RedirectStandardOutput "bridge-out.log" -RedirectStandardError "bridge-err.log"
+    Write-Host "MT5 bridge starting beside your MT5 terminal (open MT5 + log in, then check the MT5 page)."
+}
 $url = (Get-Content tunnel-url.txt -ErrorAction SilentlyContinue)
 Write-Host ""
 Write-Host "TEMBO IS LIVE" -ForegroundColor Green
