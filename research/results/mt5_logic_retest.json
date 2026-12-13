@@ -1,0 +1,54 @@
+{
+  "experiment": "mt5_logic_retest_cleanroom",
+  "instruments": {
+    "XAU/USD": {
+      "donchian": {
+        "trades": 215,
+        "win_rate_pct": 36.7,
+        "profit_factor_r": 1.492,
+        "sum_r": 48.0,
+        "compounded_pct_1pct_risk": 56.82,
+        "cpcv_fold_mean_r": 0.2323,
+        "cpcv_positive_fold_fraction": 0.933
+      }
+    },
+    "USD/JPY": {
+      "session_v1": {
+        "trades": 260,
+        "win_rate_pct": 44.6,
+        "profit_factor_r": 1.541,
+        "sum_r": 50.5,
+        "compounded_pct_1pct_risk": 61.8,
+        "cpcv_fold_mean_r": 0.191,
+        "cpcv_positive_fold_fraction": 0.889
+      },
+      "session_v3turbo": {
+        "trades": 279,
+        "win_rate_pct": 34.1,
+        "profit_factor_r": 1.562,
+        "sum_r": 80.2,
+        "compounded_pct_1pct_risk": 107.36,
+        "cpcv_fold_mean_r": 0.2808,
+        "cpcv_positive_fold_fraction": 0.822
+      },
+      "pbo_cscv": 0.007936507936507936
+    }
+  },
+  "dsr": {
+    "XAU/USD:donchian_24_12_ema200": {
+      "registry_n": 0.9621,
+      "registry_plus_apex_search_n": 0.94
+    },
+    "USD/JPY:session_v1": {
+      "registry_n": 0.9867,
+      "registry_plus_apex_search_n": 0.9755
+    },
+    "USD/JPY:session_v3turbo": {
+      "registry_n": 0.9832,
+      "registry_plus_apex_search_n": 0.9666
+    }
+  },
+  "trial_count_registry": 100,
+  "sr_variance": 0.00011667338829216742,
+  "note": "Clean-room logic from public preset descriptions; no Apex code copied (no licence in repo). Costs BASE from Step-1. XAU via GC=F futures proxy. DSR sensitivity adds Apex's ~5940 search trials."
+}

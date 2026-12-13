@@ -45,6 +45,7 @@ SMA_PARAMS = [(5, 20), (10, 50), (20, 100)]
 COSTS = {  # BASE tier, price units — documented assumptions, not measured spreads
     "EUR/USD": {"spread": 0.00010, "slippage": 0.00005},
     "GBP/USD": {"spread": 0.00020, "slippage": 0.00005},
+    "USD/JPY": {"spread": 0.002, "slippage": 0.001},
     "XAU/USD": {"spread": 0.35, "slippage": 0.05},
 }
 EMBARGO = 24  # ~1 trading day of H1 bars after each test block
