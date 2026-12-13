@@ -264,6 +264,30 @@ class TradeCompanionEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, index=True)
 
 
+class ForwardSignal(Base):
+    """One frozen-protocol forward-test signal (Phase A). Recorded BEFORE its
+    outcome is known; outcome is replayed deterministically from real candles."""
+    __tablename__ = "forward_signals"
+    __table_args__ = (UniqueConstraint("family", "instrument", "signal_ts", name="uq_forward_signal_identity"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    family: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    instrument: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    timeframe: Mapped[str] = mapped_column(String, nullable=False, default="h1")
+    direction: Mapped[str] = mapped_column(String, nullable=False)  # BUY | SELL
+    signal_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    entry_ts: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    entry_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    atr_at_signal: Mapped[float | None] = mapped_column(Float, nullable=True)
+    regime_at_signal: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="PENDING_ENTRY", index=True)
+    exit_ts: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    r_multiple: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
 class AppSetting(Base):
     """Small key/value store for server-generated settings (e.g. the Web Push VAPID key)."""
     __tablename__ = "app_settings"

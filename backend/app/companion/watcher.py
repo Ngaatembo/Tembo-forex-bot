@@ -51,6 +51,48 @@ async def _push(plan: TradeCompanionPlan, guidance: dict) -> None:
         logger.debug("Companion push unavailable (no subscribers / alerts off?)", exc_info=True)
 
 
+_guard_alerted: dict[str, datetime] = {}
+GUARD_ALERT_COOLDOWN_SECONDS = 1800
+
+
+async def _mt5_guard_alerts() -> int:
+    """Alert on small-but-costly accidents: MT5 positions with no stop-loss
+    or no companion plan guiding them. Deduped per ticket+issues, 30-min cooldown."""
+    from app.bot_signals import mt5_guard_issues
+    from app.api.routes.bot import _mt5_account_and_positions
+
+    _account, positions = await _mt5_account_and_positions()
+    if not positions:
+        return 0
+    async with AsyncSessionLocal() as db:
+        plans = (await db.execute(
+            select(TradeCompanionPlan).where(TradeCompanionPlan.status == "OPEN")
+        )).scalars().all()
+    issues = mt5_guard_issues(positions, [{"instrument": p.instrument, "direction": p.direction} for p in plans])
+    sent = 0
+    now = datetime.now(timezone.utc)
+    for item in issues:
+        key = f"{item.get('ticket')}:{','.join(item['issues'])}"
+        last = _guard_alerted.get(key)
+        if last and (now - last).total_seconds() < GUARD_ALERT_COOLDOWN_SECONDS:
+            continue
+        _guard_alerted[key] = now
+        try:
+            from app.alerts.service import _deliver
+
+            await _deliver({
+                "title": f"MT5 guard: {item.get('symbol')} {item.get('type')} needs attention",
+                "body": f"Ticket {item.get('ticket')}: {', '.join(item['issues'])}. Open Tembo Companion or MT5 to fix — add a stop or declare a plan.",
+                "tag": f"tembo-guard-{item.get('ticket')}",
+                "url": "/#/bot",
+                "kind": "mt5_guard",
+            })
+            sent += 1
+        except Exception:
+            logger.debug("Guard push unavailable", exc_info=True)
+    return sent
+
+
 async def run_watcher_cycle() -> dict:
     """One sweep over all OPEN plans. Returns counts for status/logs."""
     from app.api.routes.companion import build_support_for_plan
@@ -90,6 +132,18 @@ async def run_watcher_cycle() -> dict:
                     await _push(plan, guidance)
             except Exception:
                 logger.exception("Companion watcher failed for plan %s", plan.id)
+    try:
+        stats["guard_alerts"] = await _mt5_guard_alerts()
+    except Exception:
+        logger.exception("MT5 guard check failed (non-fatal)")
+    # Phase A forward-test detection/outcomes (same 60s heartbeat, no new loop)
+    try:
+        from app.forward_tracker import update_forward_test
+
+        fwd = await update_forward_test()
+        stats["forward_created"] = bool(fwd.get("created"))
+    except Exception:
+        logger.exception("Forward tracker update failed (non-fatal)")
     watcher_status["last_cycle_at"] = datetime.now(timezone.utc).isoformat()
     return stats
 

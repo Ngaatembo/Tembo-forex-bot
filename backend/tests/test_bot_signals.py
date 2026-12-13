@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from app.bot_signals import donchian_state, session_state
+from app.bot_signals import donchian_state, mt5_guard_issues, session_state
 
 
 def _series(price_path):
@@ -23,6 +23,17 @@ def test_donchian_inside_channel_no_signal():
     c, h, l = _series(path)
     st = donchian_state(c, h, l)
     assert st["signal"] is None
+
+
+def test_mt5_guard_catches_accidental_trade_without_sl_or_plan():
+    positions = [{"ticket": 1, "symbol": "USDJPY", "type": "BUY", "stop_loss": 0.0, "take_profit": 0.0}]
+    issues = mt5_guard_issues(positions, [])
+    assert issues and issues[0]["issues"] == ["NO_STOP_LOSS", "NO_TAKE_PROFIT", "NO_COMPANION_PLAN"]
+    planned = mt5_guard_issues(
+        [{"ticket": 2, "symbol": "XAUUSD", "type": "BUY", "stop_loss": 3700.0, "take_profit": 3800.0}],
+        [{"instrument": "XAU/USD", "direction": "BUY"}],
+    )
+    assert planned == []
 
 
 def test_session_state_range_and_fire():

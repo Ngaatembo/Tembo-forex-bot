@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bot, RefreshCw } from 'lucide-react';
-import { apiGet } from '../lib/api';
+import { apiGet, apiPost } from '../lib/api';
 import type { ApiError } from '../lib/api';
 import { INSTRUMENTS, humanize, money, price } from '../lib/format';
 import { Card, Empty, ErrorBlock, KV, PageHeader, Pill, Segmented } from '../components/ui';
@@ -48,7 +48,11 @@ interface Briefing {
     atr: number;
     stop_distance: number;
     size_units_approx: number | null;
+    suggested_entry?: number;
+    suggested_stop?: number;
+    suggested_target_2r?: number;
   } | null;
+  mt5_guard?: { ticket: number; symbol: string; type: string; issues: string[] }[];
   mt5: { connected: boolean; open_positions_this_symbol: unknown[] };
   companion: { direction: string; support: { action: string; headline: string; r_multiple: number | null } } | null;
 }
@@ -57,10 +61,27 @@ function decisionTone(d: string): Tone {
   return d === 'SIGNAL_READY' ? 'good' : 'warn';
 }
 
-export default function BotBriefing() {
+interface ForwardStatus {
+  aggregate: {
+    signals_total: number;
+    closed_trades: number;
+    open_trades: number;
+    win_rate_pct: number | null;
+    profit_factor_r: number | null;
+    sum_r: number;
+    compounded_pct_at_phase_a_risk: number;
+    max_drawdown_pct_compounded: number;
+    regimes_seen: string[];
+    span_days: number | null;
+  };
+  recent_signals: { direction: string; status: string; r_multiple: number | null; exit_reason: string | null }[];
+}
+
+export default function BotBriefing({ go }: { go: (r: string) => void }) {
   const [instrument, setInstrument] = useState<string>('XAU/USD');
   const [riskPct, setRiskPct] = useState('1');
   const [data, setData] = useState<Briefing | null>(null);
+  const [forward, setForward] = useState<ForwardStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
   const load = useCallback(async () => {
@@ -71,6 +92,11 @@ export default function BotBriefing() {
       );
       setData(b);
       setError(null);
+      try {
+        setForward(await apiGet<ForwardStatus>('/bot/forward/status', { fresh: true }));
+      } catch {
+        /* forward card stays hidden until tracker has data */
+      }
     } catch (e) {
       setError(e as ApiError);
     }
@@ -164,13 +190,74 @@ export default function BotBriefing() {
                   <KV k="Risk amount" v={<span className="num">{money(data.risk_plan.risk_amount)}</span>} />
                   <KV k="Stop distance" v={<span className="num">{price(data.risk_plan.stop_distance, instrument)}</span>} />
                   <KV k="Size (approx units)" v={<span className="num font-semibold">{data.risk_plan.size_units_approx ?? '—'}</span>} />
+                  {data.risk_plan.suggested_entry != null && (
+                    <>
+                      <KV k="Suggested entry" v={<span className="num">{price(data.risk_plan.suggested_entry, instrument)}</span>} />
+                      <KV k="Suggested stop" v={<span className="num text-down">{price(data.risk_plan.suggested_stop, instrument)}</span>} />
+                      <KV k="Suggested target (2R)" v={<span className="num text-up">{price(data.risk_plan.suggested_target_2r, instrument)}</span>} />
+                    </>
+                  )}
                   <p className="mt-2 text-[11px] leading-relaxed text-muted">Confirm the lot size in MT5 before sending — Tembo sizes, you execute.</p>
+                  {data.decision === 'SIGNAL_READY' && data.signal && data.risk_plan.suggested_stop != null && (
+                    <button
+                      onClick={async () => {
+                        try {
+                          await apiPost('/companion/plans', {
+                            instrument,
+                            timeframe: 'h1',
+                            direction: data.signal,
+                            entry_price: data.risk_plan!.suggested_entry,
+                            stop_loss: data.risk_plan!.suggested_stop,
+                            take_profit: data.risk_plan!.suggested_target_2r,
+                            risk_pct: Number(riskPct),
+                            thesis: `Bot briefing ${data.strategy ?? ''} signal`,
+                          });
+                          go('companion');
+                        } catch (e) {
+                          window.alert(`Could not declare plan: ${(e as Error).message}`);
+                        }
+                      }}
+                      className="mt-3 w-full rounded-lg bg-gold px-3 py-2.5 text-sm font-semibold text-ink"
+                    >
+                      I approve — declare companion plan & guide me
+                    </button>
+                  )}
                 </>
               ) : (
                 <Empty title="No risk plan yet">Connect MT5 (MT5 live tab) so Tembo can size from your real equity.</Empty>
               )}
             </Card>
           </div>
+
+          {data.mt5_guard && data.mt5_guard.length > 0 && (
+            <div className="rounded-2xl border border-down/40 bg-down-soft p-4">
+              <div className="text-sm font-semibold text-fg">⚠ MT5 guard — small things that cost money</div>
+              <ul className="mt-1.5 space-y-1">
+                {data.mt5_guard.map((g) => (
+                  <li key={g.ticket} className="num text-xs text-muted">
+                    #{g.ticket} {g.symbol} {g.type}: <span className="font-semibold text-down">{g.issues.map((i) => humanize(i)).join(' · ')}</span>
+                    {' '}— add a stop in MT5 or declare a companion plan.
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {forward && (
+            <Card title="Phase A forward test — Donchian XAU/H1" subtitle="Frozen protocol, real candles, outcomes recorded before results — interim at ≥100 trades/≥3 months, graduation ≥200/≥6mo">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div><div className="text-[11px] font-medium uppercase tracking-wider text-faint">Signals</div><div className="num mt-1 text-xl font-semibold">{forward.aggregate.signals_total}</div></div>
+                <div><div className="text-[11px] font-medium uppercase tracking-wider text-faint">Closed · PF(R)</div><div className="num mt-1 text-xl font-semibold">{forward.aggregate.closed_trades} · {forward.aggregate.profit_factor_r ?? '—'}</div></div>
+                <div><div className="text-[11px] font-medium uppercase tracking-wider text-faint">Sum R · 0.5% risk</div><div className={`num mt-1 text-xl font-semibold ${forward.aggregate.sum_r < 0 ? 'text-down' : 'text-up'}`}>{forward.aggregate.sum_r}R · {forward.aggregate.compounded_pct_at_phase_a_risk}%</div></div>
+                <div><div className="text-[11px] font-medium uppercase tracking-wider text-faint">Max DD · span</div><div className="num mt-1 text-xl font-semibold">{forward.aggregate.max_drawdown_pct_compounded}% · {forward.aggregate.span_days ?? 0}d</div></div>
+              </div>
+              {forward.recent_signals.length > 0 && (
+                <p className="mt-2 text-xs text-muted">
+                  Latest: {forward.recent_signals.map((x) => `${x.direction} ${humanize(x.status)}${x.r_multiple != null ? ` (${x.r_multiple}R)` : ''}`).join(' · ')}
+                </p>
+              )}
+            </Card>
+          )}
 
           {data.companion ? (
             <Card title="Your open companion trade" subtitle="Live guidance for the plan you declared">

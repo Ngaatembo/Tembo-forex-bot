@@ -14,9 +14,9 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
-from app.bot_signals import donchian_state, session_state
+from app.bot_signals import donchian_state, mt5_guard_issues, session_state
 from app.core.config import get_settings
-from app.database.models import TradeCompanionPlan
+from app.database.models import ForwardSignal, TradeCompanionPlan
 from app.database.session import AsyncSessionLocal
 
 router = APIRouter(prefix="/bot", tags=["bot-briefing"])
@@ -75,6 +75,36 @@ async def _mt5_account_and_positions():
             return account, positions
     except Exception:
         return None, []
+
+
+@router.get("/forward/status")
+async def forward_status() -> dict:
+    """Phase A Donchian XAU forward-test progress vs frozen graduation gates."""
+    from app.database.session import AsyncSessionLocal
+    from app.forward_tracker import FAMILY, aggregate
+    from sqlalchemy import select as _select
+
+    async with AsyncSessionLocal() as db:
+        rows = (await db.execute(
+            _select(ForwardSignal).where(ForwardSignal.family == FAMILY).order_by(ForwardSignal.signal_ts)
+        )).scalars().all()
+    sig_dicts = [{
+        "signal_ts": r.signal_ts, "direction": r.direction, "status": r.status,
+        "r_multiple": r.r_multiple, "regime_at_signal": r.regime_at_signal,
+        "entry_price": r.entry_price, "stop_price": r.stop_price, "exit_price": r.exit_price,
+        "exit_reason": r.exit_reason,
+        "entry_ts": r.entry_ts.isoformat() if r.entry_ts else None,
+        "exit_ts": r.exit_ts.isoformat() if r.exit_ts else None,
+    } for r in rows]
+    agg = aggregate([{**s, "signal_ts": s["signal_ts"]} for s in sig_dicts])
+    gates = {
+        "interim_checkpoint": ">=100 closed trades and >=3 months (review only, no graduation)",
+        "graduation": ">=200 trades, >=6 months, >=2 regimes, PF(R)>=1.2, DSR>=0.95 at full registry count",
+        "interim_met": bool(agg["closed_trades"] >= 100 and (agg["span_days"] or 0) >= 90),
+        "graduation_met": False,
+    }
+    return {"family": FAMILY, "aggregate": agg, "gates": gates, "recent_signals": sig_dicts[-10:][::-1],
+            "protocol": "research/forward_test_protocol_phaseA.md"}
 
 
 @router.get("/briefing")
@@ -143,8 +173,21 @@ async def briefing(
             "size_units_approx": round(size_units, 3) if size_units else None,
             "size_note": "Units of base currency (oz for XAU). Confirm lot size in MT5 before sending.",
         }
+        if strategy_signal:
+            ref = price if price is not None else closes[-1]
+            d = 1 if strategy_signal == "BUY" else -1
+            risk_plan["suggested_entry"] = round(float(ref), 6)
+            risk_plan["suggested_stop"] = round(float(ref - d * stop_dist), 6)
+            risk_plan["suggested_target_2r"] = round(float(ref + d * 2 * stop_dist), 6)
 
-    if str(macro.level).upper() == "HIGH":
+    floating_pct = None
+    if account and equity > 0:
+        floating_pct = round((float(account["equity"]) - float(account["balance"])) / equity * 100, 3)
+    if floating_pct is not None and floating_pct <= -1.5:
+        decision = "NO_TRADE"
+        reason = (f"Equity breaker tripped: floating loss {floating_pct:.2f}% of equity (limit −1.5%). "
+                  "No new signals until you review and the drawdown recovers.")
+    elif str(macro.level).upper() == "HIGH":
         decision, reason = "NO_TRADE", f"Macro news risk is HIGH ({macro.reason}). Stand aside until the event passes."
     elif strategy_signal and risk_plan:
         decision = "SIGNAL_READY"
@@ -162,6 +205,13 @@ async def briefing(
             .where(TradeCompanionPlan.instrument == instrument, TradeCompanionPlan.status == "OPEN")
             .order_by(TradeCompanionPlan.created_at.desc())
         )).scalars().first()
+        all_open_plans = (await db.execute(
+            select(TradeCompanionPlan).where(TradeCompanionPlan.status == "OPEN")
+        )).scalars().all()
+    guard_issues = mt5_guard_issues(
+        positions,
+        [{"instrument": p.instrument, "direction": p.direction} for p in all_open_plans],
+    )
     if plan is not None:
         from app.api.routes.companion import build_support_for_plan
 
@@ -183,8 +233,9 @@ async def briefing(
         "decision": decision, "decision_reason": reason,
         "signal": strategy_signal, "strategy": strategy_name,
         "risk_plan": risk_plan,
-        "mt5": {"connected": account is not None, "account": account,
+        "mt5": {"connected": account is not None, "account": account, "floating_pct": floating_pct,
                 "open_positions_this_symbol": mt5_open},
+        "mt5_guard": guard_issues,
         "companion": companion,
         "execution": {"enabled": False, "note": "Controlled decisions only. Tembo never places/modifies/closes orders."},
     }

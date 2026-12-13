@@ -42,6 +42,33 @@ def donchian_state(closes, highs, lows, entry_channel: int = 24, ema_period: int
     }
 
 
+def mt5_guard_issues(positions: list[dict], open_plans: list[dict]) -> list[dict]:
+    """Guardrail check for live MT5 positions (pure).
+
+    Catches the 'small things' that hurt accounts: a position with NO
+    stop-loss, and a position that has no matching companion plan (so
+    Tembo is not guiding it). Matching = same instrument + direction.
+    """
+    issues: list[dict] = []
+    for p in positions or []:
+        found: list[str] = []
+        if not p.get("stop_loss"):
+            found.append("NO_STOP_LOSS")
+        if not p.get("take_profit"):
+            found.append("NO_TAKE_PROFIT")
+        sym = p.get("symbol", "")
+        pdir = p.get("type", "")
+        matched = any(
+            plan.get("instrument", "").replace("/", "") == sym and plan.get("direction") == pdir
+            for plan in open_plans
+        )
+        if not matched:
+            found.append("NO_COMPANION_PLAN")
+        if found:
+            issues.append({**p, "issues": found})
+    return issues
+
+
 def session_state(hours, dates, highs, lows, closes, range_start: int = 2, range_end: int = 7) -> dict:
     """Today's Asian-range state from completed bars (UTC hours)."""
     hours = np.asarray(hours); highs = np.asarray(highs, dtype=float)
