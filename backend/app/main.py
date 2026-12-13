@@ -15,7 +15,7 @@ from sqlalchemy import text
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import admin_data, alerts, backtest, companion, decisions, deriv, health, market_data, markets, mt5, news, paper_trading, research, shadow, strategy, technical_analysis, reliability, strategy_health
+from app.api.routes import admin_data, alerts, backtest, bot, companion, decisions, deriv, health, market_data, markets, mt5, news, paper_trading, research, shadow, strategy, technical_analysis, reliability, strategy_health
 from app.api.routes.live import router as live_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -217,6 +217,7 @@ app.include_router(research.router)
 app.include_router(decisions.router)
 app.include_router(paper_trading.router)
 app.include_router(news.router)
+app.include_router(bot.router)
 app.include_router(mt5.router)
 app.include_router(companion.router)
 app.include_router(admin_data.router)

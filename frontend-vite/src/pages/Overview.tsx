@@ -1,7 +1,7 @@
 import { ArrowRight, CircleSlash, ShieldCheck } from 'lucide-react';
 import { enc, useApi } from '../lib/api';
-import type { AccountOverview, Calendar, Decision, Health } from '../lib/types';
-import { INSTRUMENTS, STATUS_TEXT, dateTime, humanize, money, relTime } from '../lib/format';
+import type { Calendar, Decision, Health } from '../lib/types';
+import { INSTRUMENTS, STATUS_TEXT, dateTime, humanize, money } from '../lib/format';
 import { Card, ErrorBlock, LoadingBlock, PageHeader, Pill, Skeleton, Stat } from '../components/ui';
 import snapshot from '../data/researchSnapshot.json';
 
@@ -88,14 +88,28 @@ function SystemCard() {
   );
 }
 
+interface Mt5StatusLite {
+  status: string;
+  terminal_connected: boolean;
+  account?: {
+    balance: number;
+    equity: number;
+    margin_free: number;
+    currency: string;
+    trade_mode: string;
+    server: string;
+  } | null;
+}
+
 function AccountCard({ go }: { go: (r: string) => void }) {
-  const { data, error, loading, reload } = useApi<AccountOverview>('/account/overview');
+  const { data, error, loading, reload } = useApi<Mt5StatusLite>('/mt5/status');
+  const a = data?.account ?? null;
   return (
     <Card
-      title="Paper account"
-      subtitle={data?.generated_at ? `Snapshot ${relTime(data.generated_at)}` : 'Simulated money only'}
+      title="MT5 account (live)"
+      subtitle={data?.terminal_connected ? `${a?.server ?? ''} · ${humanize(a?.trade_mode ?? '')}` : 'Connect MT5 terminal beside Tembo'}
       action={
-        <button onClick={() => go('paper')} className="text-xs font-medium text-gold">
+        <button onClick={() => go('mt5')} className="text-xs font-medium text-gold">
           Open
         </button>
       }
@@ -104,14 +118,18 @@ function AccountCard({ go }: { go: (r: string) => void }) {
         <LoadingBlock rows={3} />
       ) : error && !data ? (
         <ErrorBlock error={error} onRetry={reload} />
-      ) : data ? (
+      ) : a ? (
         <div className="grid grid-cols-2 gap-4">
-          <Stat label="Equity" value={money(data.equity)} />
-          <Stat label="Realized P&L" value={money(data.realized_pnl, { sign: true })} tone={data.realized_pnl < 0 ? 'down' : data.realized_pnl > 0 ? 'up' : undefined} />
-          <Stat label="Open positions" value={data.open_positions_count} />
-          <Stat label="Real money" value={money(data.real_money)} sub={humanize(data.mode)} />
+          <Stat label="Equity" value={money(a.equity)} sub={a.currency} />
+          <Stat label="Balance" value={money(a.balance)} sub={a.currency} />
+          <Stat label="Free margin" value={money(a.margin_free)} />
+          <Stat label="Floating" value={money(a.equity - a.balance, { sign: true })} tone={a.equity - a.balance < 0 ? 'down' : 'up'} />
         </div>
-      ) : null}
+      ) : (
+        <p className="text-xs leading-relaxed text-muted">
+          MT5 not connected yet — install + log in the terminal, Tembo picks it up automatically.
+        </p>
+      )}
     </Card>
   );
 }

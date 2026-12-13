@@ -1,18 +1,18 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { LayoutDashboard, Scale, CandlestickChart, Wallet, FlaskConical, Newspaper, ShieldCheck, HeartHandshake, Terminal } from 'lucide-react';
+import { LayoutDashboard, Scale, CandlestickChart, Bot, FlaskConical, Newspaper, ShieldCheck, HeartHandshake, Terminal } from 'lucide-react';
 import { API_BASE_URL, onWakeChange, useApi } from './lib/api';
 import type { Health } from './lib/types';
 import { Dot } from './components/ui';
 import Overview from './pages/Overview';
 import Decisions from './pages/Decisions';
 import Markets from './pages/Markets';
-import Paper from './pages/Paper';
+import BotBriefing from './pages/Bot';
 import Research from './pages/Research';
 import News from './pages/News';
 import Companion from './pages/Companion';
 import Mt5 from './pages/Mt5';
 
-type RouteKey = 'overview' | 'decisions' | 'markets' | 'companion' | 'mt5' | 'paper' | 'research' | 'news';
+type RouteKey = 'overview' | 'decisions' | 'markets' | 'bot' | 'companion' | 'mt5' | 'research' | 'news';
 
 const ROUTES: { key: RouteKey; label: string; short: string; icon: ComponentType<{ className?: string }>; page: ComponentType<{ go: (r: string) => void }> }[] = [
   { key: 'overview', label: 'Overview', short: 'Home', icon: LayoutDashboard, page: Overview },
@@ -20,7 +20,7 @@ const ROUTES: { key: RouteKey; label: string; short: string; icon: ComponentType
   { key: 'markets', label: 'Markets', short: 'Markets', icon: CandlestickChart, page: Markets },
   { key: 'companion', label: 'Trade Companion', short: 'Companion', icon: HeartHandshake, page: Companion },
   { key: 'mt5', label: 'MT5 live', short: 'MT5', icon: Terminal, page: Mt5 },
-  { key: 'paper', label: 'Paper account', short: 'Paper', icon: Wallet, page: Paper },
+  { key: 'bot', label: 'Bot briefing', short: 'Bot', icon: Bot, page: BotBriefing },
   { key: 'research', label: 'Research', short: 'Research', icon: FlaskConical, page: Research },
   { key: 'news', label: 'News & calendar', short: 'News', icon: Newspaper, page: News },
 ];

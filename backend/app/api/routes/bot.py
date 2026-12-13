@@ -1,0 +1,190 @@
+"""Bot Briefing: one controlled-decision view aggregating everything Tembo knows.
+
+Live MT5/Deriv data -> market analysis (regime/RSI/ATR) -> strategy states
+(Donchian, Session, SMA) -> macro gate -> risk plan sized from the REAL MT5
+account equity (when connected) -> open companion plan guidance.
+
+Controlled means: a SIGNAL_READY decision still requires the human to place
+the trade in MT5. This route can never place/modify/close an order.
+"""
+
+from datetime import timedelta
+
+import httpx
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import select
+
+from app.bot_signals import donchian_state, session_state
+from app.core.config import get_settings
+from app.database.models import TradeCompanionPlan
+from app.database.session import AsyncSessionLocal
+
+router = APIRouter(prefix="/bot", tags=["bot-briefing"])
+
+INSTRUMENTS = ("EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD")
+_TF_DELTA = {"m5": timedelta(minutes=5), "m15": timedelta(minutes=15), "h1": timedelta(hours=1),
+             "h4": timedelta(hours=4), "d1": timedelta(days=1)}
+
+
+async def _candles(instrument: str, timeframe: str):
+    """Prefer the MT5 bridge provider (user's broker feed) when configured;
+    fall back to the configured Tembo provider (Deriv). Completed bars only."""
+    from datetime import datetime, timezone
+
+    from app.data_engine.market_data import get_market_data_provider
+    from app.data_engine.normalizer import normalize_candles
+
+    settings = get_settings()
+    errors = []
+    attempts = []
+    if settings.mt5_bridge_url and settings.mt5_bridge_token:
+        attempts.append("mt5_bridge")
+    if settings.market_data_provider not in attempts:
+        attempts.append(settings.market_data_provider)
+    for name in attempts:
+        try:
+            provider = get_market_data_provider(name, instrument)
+            raw = normalize_candles(await provider.get_candles(instrument, timeframe, limit=500))
+            delta = _TF_DELTA[timeframe]
+            now = datetime.now(timezone.utc)
+            done = [c for c in raw if c.timestamp + delta <= now]
+            if done:
+                price = None
+                try:
+                    price = await provider.get_current_price(instrument)
+                except Exception:
+                    price = done[-1].close
+                return done, price, name
+        except Exception as exc:
+            errors.append(f"{name}: {type(exc).__name__}")
+    raise HTTPException(503, f"No live candles available ({'; '.join(errors) or 'no provider'}). Market may be closed.")
+
+
+async def _mt5_account_and_positions():
+    s = get_settings()
+    if not s.mt5_bridge_url or not s.mt5_bridge_token:
+        return None, []
+    headers = {"Authorization": f"Bearer {s.mt5_bridge_token}"}
+    base = s.mt5_bridge_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=10.0) as client:
+            acc = await client.get(f"{base}/account")
+            pos = await client.get(f"{base}/positions")
+            account = acc.json() if acc.status_code == 200 else None
+            positions = pos.json().get("positions", []) if pos.status_code == 200 else []
+            return account, positions
+    except Exception:
+        return None, []
+
+
+@router.get("/briefing")
+async def briefing(
+    instrument: str = Query("XAU/USD"),
+    timeframe: str = Query("h1"),
+    risk_pct: float = Query(1.0, ge=0.1, le=5.0),
+    account_equity: float | None = Query(None, description="Optional manual equity override; defaults to MT5 equity"),
+) -> dict:
+    instrument = instrument.upper()
+    timeframe = timeframe.lower()
+    if instrument not in INSTRUMENTS:
+        raise HTTPException(400, f"Unsupported instrument {instrument!r}. Use one of {INSTRUMENTS}.")
+    if timeframe not in _TF_DELTA:
+        raise HTTPException(400, f"Invalid timeframe {timeframe!r}.")
+
+    candles, price, source = await _candles(instrument, timeframe)
+    closes = [c.close for c in candles]; highs = [c.high for c in candles]; lows = [c.low for c in candles]
+
+    from app.news_engine.context import get_upcoming_macro_events
+    from app.news_engine.macro_risk import compute_macro_event_risk
+    from app.technical_engine.features import calculate_feature_snapshots
+
+    snapshots = calculate_feature_snapshots(candles)
+    last_snap = snapshots[-1] if snapshots else None
+    atr = float(last_snap.atr_14) if last_snap and last_snap.atr_14 else None
+
+    donchian = donchian_state(closes, highs, lows)
+    session = session_state(
+        [c.timestamp.hour for c in candles],
+        [c.timestamp.date() for c in candles],
+        highs, lows, closes,
+    )
+    sma_up = bool(last_snap and last_snap.sma_10 and last_snap.sma_50 and last_snap.sma_10 > last_snap.sma_50)
+
+    macro_events = await get_upcoming_macro_events(lookahead_hours=2, lookback_hours=0)
+    macro = compute_macro_event_risk(instrument, macro_events)
+
+    account, positions = await _mt5_account_and_positions()
+    mt5_symbol = {"EUR/USD": "EURUSD", "GBP/USD": "GBPUSD", "USD/JPY": "USDJPY", "XAU/USD": "XAUUSD"}[instrument]
+    mt5_open = [p for p in positions if p.get("symbol") == mt5_symbol]
+
+    equity = account_equity
+    equity_source = "manual override"
+    if equity is None and account:
+        equity = float(account["equity"]); equity_source = "MT5 account equity"
+    if equity is None:
+        equity = 0.0; equity_source = "unavailable (connect MT5 or pass account_equity)"
+
+    # Controlled decision: strategy signal + macro gate + computable risk.
+    strategy_signal, stop_mult, strategy_name = None, 2.5, None
+    if donchian.get("signal"):
+        strategy_signal, strategy_name = donchian["signal"], "donchian_24_12_ema200"
+    elif instrument == "USD/JPY" and session.get("signal"):
+        strategy_signal, strategy_name, stop_mult = session["signal"], "session_breakout", 1.25
+
+    risk_plan = None
+    if atr and equity > 0:
+        stop_dist = stop_mult * atr
+        risk_amount = equity * risk_pct / 100.0
+        size_units = risk_amount / stop_dist if stop_dist > 0 else None
+        risk_plan = {
+            "equity": round(equity, 2), "equity_source": equity_source,
+            "risk_pct": risk_pct, "risk_amount": round(risk_amount, 2),
+            "atr": round(atr, 6), "stop_distance": round(stop_dist, 6),
+            "size_units_approx": round(size_units, 3) if size_units else None,
+            "size_note": "Units of base currency (oz for XAU). Confirm lot size in MT5 before sending.",
+        }
+
+    if str(macro.level).upper() == "HIGH":
+        decision, reason = "NO_TRADE", f"Macro news risk is HIGH ({macro.reason}). Stand aside until the event passes."
+    elif strategy_signal and risk_plan:
+        decision = "SIGNAL_READY"
+        reason = (f"{strategy_name} fired {strategy_signal} on the last completed {timeframe} candle. "
+                  f"Risk plan computed from {equity_source}. You confirm and place it in MT5 — Tembo never sends orders.")
+    elif strategy_signal:
+        decision, reason = "NO_TRADE", f"{strategy_name} fired {strategy_signal}, but risk cannot be sized (connect MT5 for live equity)."
+    else:
+        decision, reason = "NO_TRADE", "No strategy signal on the last completed candle. Patience is a position."
+
+    companion = None
+    async with AsyncSessionLocal() as db:
+        plan = (await db.execute(
+            select(TradeCompanionPlan)
+            .where(TradeCompanionPlan.instrument == instrument, TradeCompanionPlan.status == "OPEN")
+            .order_by(TradeCompanionPlan.created_at.desc())
+        )).scalars().first()
+    if plan is not None:
+        from app.api.routes.companion import build_support_for_plan
+
+        guidance, _note = await build_support_for_plan(plan)
+        companion = {"plan_id": str(plan.id), "direction": plan.direction, "support": guidance}
+
+    return {
+        "instrument": instrument, "timeframe": timeframe,
+        "data_source": source, "current_price": price,
+        "last_completed_close": closes[-1] if closes else None,
+        "market_analysis": {
+            "regime": last_snap.regime if last_snap else None,
+            "rsi_14": round(last_snap.rsi_14, 1) if last_snap and last_snap.rsi_14 is not None else None,
+            "atr_14": round(atr, 6) if atr else None,
+            "sma10_above_sma50": sma_up,
+            "macro_risk": macro.level, "macro_reason": macro.reason,
+        },
+        "strategies": {"donchian": donchian, "session": session},
+        "decision": decision, "decision_reason": reason,
+        "signal": strategy_signal, "strategy": strategy_name,
+        "risk_plan": risk_plan,
+        "mt5": {"connected": account is not None, "account": account,
+                "open_positions_this_symbol": mt5_open},
+        "companion": companion,
+        "execution": {"enabled": False, "note": "Controlled decisions only. Tembo never places/modifies/closes orders."},
+    }
