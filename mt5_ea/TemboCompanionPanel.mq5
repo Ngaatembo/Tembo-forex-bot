@@ -17,6 +17,7 @@ input double   InpEntry      = 0.0;      // Fallback plan entry (0 = current pri
 input double   InpStopLoss   = 0.0;      // Fallback plan stop
 input double   InpTakeProfit = 0.0;      // Fallback plan target (0 = none)
 input bool     InpOnlyManual = true;     // Only guide manual positions (magic=0)
+input double   InpRiskPct    = 0.5;      // Risk % of equity for lot suggestion
 
 string LN_ENTRY = "TC_ENTRY", LN_STOP = "TC_STOP", LN_TARGET = "TC_TARGET", LN_SUGG = "TC_SUGGESTED";
 
@@ -97,6 +98,25 @@ void OnTick()
    DrawLine(LN_TARGET, tp, clrLimeGreen, "TARGET");
    DrawLine(LN_SUGG, sugg, clrDodgerBlue, "SUGGESTED STOP");
 
+   // Suggested lot size for InpRiskPct of equity at this stop distance
+   // (OrderCalcProfit = loss of 1.0 lot from entry to stop; round DOWN to step).
+   string lotTxt = "Lots: (set a stop first)";
+   if(riskDist > 0 && entry > 0)
+     {
+      double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+      double riskAmt = equity * InpRiskPct / 100.0;
+      double loss1 = 0.0;
+      if(OrderCalcProfit(isBuy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY, _Symbol, 1.0, entry, sl, loss1) && loss1 < 0)
+        {
+         double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+         double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+         double rawLot = riskAmt / MathAbs(loss1);
+         double lots = MathFloor(rawLot / step) * step;
+         if(lots < minLot) lotTxt = "Lots: below broker minimum at this risk/stop";
+         else lotTxt = "Suggested lots: " + DoubleToString(lots, 2) + " (risk " + DoubleToString(InpRiskPct, 2) + "%)";
+        }
+     }
+
    string action;
    if(!live && sl <= 0)       action = "SET YOUR PLAN in EA inputs (entry/SL/TP)";
    else if(live && sl <= 0)   action = "WARNING: no stop-loss on this position!";
@@ -111,6 +131,7 @@ void OnTick()
            "R: ", DoubleToString(r, 2), " | ", action, "\n",
            "Entry: ", DoubleToString(entry, _Digits), "  Stop: ", DoubleToString(sl, _Digits), "  Target: ", DoubleToString(tp, _Digits), "\n",
            (sugg > 0 ? "Suggested stop: " + DoubleToString(sugg, _Digits) : "Suggested stop: (at +1R)"),
+           "\n", lotTxt,
            "\nDisplay only - Tembo never trades for you.");
   }
 //+------------------------------------------------------------------+

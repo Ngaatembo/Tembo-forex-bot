@@ -203,10 +203,40 @@ async def briefing(
     floating_pct = None
     if account and equity > 0:
         floating_pct = round((float(account["equity"]) - float(account["balance"])) / equity * 100, 3)
+    # Forward-test discipline breakers (Phase A protocol): 3-loss pause, 6% DD suspension.
+    fwd_streak_reason = None
+    try:
+        from app.forward_tracker import aggregate as _fwd_agg
+
+        async with AsyncSessionLocal() as _db:
+            _rows = (await _db.execute(
+                select(ForwardSignal).where(ForwardSignal.family == "donchian_xau_phaseA",
+                                             ForwardSignal.r_multiple.is_not(None))
+                .order_by(ForwardSignal.exit_ts.desc())
+            )).scalars().all()
+        _rs = [float(r.r_multiple) for r in _rows]
+        _streak = 0
+        for _r in _rs:
+            if _r < 0:
+                _streak += 1
+            else:
+                break
+        _agg = _fwd_agg([{"r_multiple": r.r_multiple, "status": r.status, "regime_at_signal": r.regime_at_signal,
+                          "signal_ts": r.signal_ts} for r in _rows])
+        if _streak >= 3:
+            fwd_streak_reason = f"3-loss pause: forward test lost {_streak} in a row. New signals paused until review."
+        elif _agg["max_drawdown_pct_compounded"] >= 6.0:
+            fwd_streak_reason = (f"Experiment suspension: forward-test drawdown {_agg['max_drawdown_pct_compounded']:.1f}% "
+                                 "hit the 6% limit. Review before any new signal.")
+    except Exception:
+        fwd_streak_reason = None
+
     if floating_pct is not None and floating_pct <= -1.5:
         decision = "NO_TRADE"
         reason = (f"Equity breaker tripped: floating loss {floating_pct:.2f}% of equity (limit −1.5%). "
                   "No new signals until you review and the drawdown recovers.")
+    elif fwd_streak_reason:
+        decision, reason = "NO_TRADE", fwd_streak_reason
     elif heat["exceeded"]:
         decision = "NO_TRADE"
         reason = (f"Aggregate heat cap: open plans already risk {heat['existing_pct']}% + this {risk_pct}% = {heat['total_pct']}% "

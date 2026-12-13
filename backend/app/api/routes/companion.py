@@ -97,6 +97,19 @@ async def create_plan(payload: PlanCreate, db: AsyncSession = Depends(get_db)) -
     if errors:
         raise HTTPException(422, "; ".join(errors))
 
+    # Portfolio guardrails (blueprint risk stack): no duplicate guided trade
+    # on the same instrument+direction, aggregate heat cap 2% across plans.
+    from app.bot_signals import aggregate_heat
+
+    open_plans = (await db.execute(
+        select(TradeCompanionPlan).where(TradeCompanionPlan.status == "OPEN")
+    )).scalars().all()
+    if any(p.instrument == instrument and p.direction == direction for p in open_plans):
+        raise HTTPException(409, f"An open {direction} plan already guides {instrument}. Close it first or pick the other direction.")
+    heat = aggregate_heat([float(p.risk_pct) for p in open_plans], payload.risk_pct, cap_pct=2.0)
+    if heat["exceeded"]:
+        raise HTTPException(422, f"Aggregate heat cap: open plans risk {heat['existing_pct']}% + this {payload.risk_pct}% = {heat['total_pct']}% (cap 2%). Close a plan first.")
+
     plan = TradeCompanionPlan(
         instrument=instrument,
         timeframe=timeframe,
