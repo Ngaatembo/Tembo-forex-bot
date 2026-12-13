@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { LayoutDashboard, Scale, CandlestickChart, Bot, FlaskConical, Newspaper, ShieldCheck, HeartHandshake, Terminal } from 'lucide-react';
-import { API_BASE_URL, onWakeChange, useApi } from './lib/api';
+import { LayoutDashboard, Scale, CandlestickChart, Bot, FlaskConical, Newspaper, ShieldCheck, HeartHandshake, Terminal, Bell, BellRing } from 'lucide-react';
+import { API_BASE_URL, apiGet, apiPost, onWakeChange, useApi } from './lib/api';
 import type { Health } from './lib/types';
 import { Dot } from './components/ui';
 import Overview from './pages/Overview';
@@ -64,6 +64,70 @@ function StatusChip({ health, loading, waking }: { health: Health | null; loadin
       <Dot tone={tone} pulse={waking || (loading && !health)} />
       {text}
     </span>
+  );
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const arr = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+  return arr;
+}
+
+function NotifyButton() {
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    navigator.serviceWorker.getRegistration().then((reg) =>
+      reg?.pushManager.getSubscription().then((sub) => setSubscribed(!!sub)).catch(() => undefined),
+    ).catch(() => undefined);
+  }, []);
+  async function toggle() {
+    setBusy(true);
+    try {
+      if (subscribed) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager.getSubscription();
+        if (sub) {
+          await apiPost('/alerts/unsubscribe', { endpoint: sub.endpoint }).catch(() => undefined);
+          await sub.unsubscribe();
+        }
+        setSubscribed(false);
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Notifications were not allowed by the browser.');
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const { public_key } = await apiGet<{ public_key: string }>('/alerts/public-key');
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(public_key) as BufferSource,
+      });
+      await apiPost('/alerts/subscribe', sub.toJSON());
+      setSubscribed(true);
+      const test = await apiPost<{ status: string }>('/alerts/test', { endpoint: sub.endpoint }).catch(() => null);
+      window.alert(test ? 'Notifications ON — test sent. You will get signal + companion alerts even with Tembo closed.' : 'Notifications ON — watch for the next signal/companion alert.');
+    } catch (e) {
+      window.alert(`Could not turn on notifications: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button
+      onClick={() => void toggle()}
+      disabled={busy}
+      title={subscribed ? 'Trading notifications ON — tap to turn off' : 'Turn on trading signal notifications'}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50 ${
+        subscribed ? 'border-up/40 bg-up-soft text-up' : 'border-line bg-panel text-muted hover:text-fg'
+      }`}
+    >
+      {subscribed ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+      <span className="hidden sm:inline">{subscribed ? 'Alerts on' : 'Alerts off'}</span>
+    </button>
   );
 }
 
@@ -133,6 +197,7 @@ export default function App() {
               <Logo />
             </div>
             <div className="hidden text-sm font-medium text-muted lg:block">{current.label}</div>
+            <NotifyButton />
             <StatusChip health={health.data} loading={health.loading} waking={waking} />
           </div>
           {waking && (

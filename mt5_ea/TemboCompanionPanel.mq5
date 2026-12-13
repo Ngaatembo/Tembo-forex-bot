@@ -1,31 +1,29 @@
 //+------------------------------------------------------------------+
 //|                                          TemboCompanionPanel.mq5 |
-//|  Tembo Trade Companion panel for MT5 charts (DISPLAY ONLY).       |
-//|  Draws your plan entry/stop/target lines on the chart and shows   |
-//|  live R-multiple + suggested stop in a chart comment.             |
-//|  It NEVER places, modifies or closes orders. Advisory only —      |
-//|  the same rules as Tembo's companion engine (breakeven at +1R,    |
-//|  lock +1R at +2R). Attach to the chart of the instrument in your  |
-//|  plan, set the inputs, and trade in MT5 as normal.                |
+//|  Tembo guidance INSIDE MT5 (DISPLAY ONLY - never trades).         |
+//|  Auto-detects your open MANUAL position on this chart symbol,     |
+//|  draws entry/SL/TP lines from the real position, and shows live   |
+//|  R-multiple + HOLD/PROTECT/EXIT guidance in the chart corner.     |
+//|  With no open position it falls back to the plan inputs below.    |
+//|  Attach to a chart, trade in MT5 as normal - Tembo guides here.   |
 //+------------------------------------------------------------------+
 #property copyright "Tembo (self-hosted, open research platform)"
-#property version   "1.00"
+#property version   "2.00"
 
 enum TradeDir { DIR_BUY = 0, DIR_SELL = 1 };
 
-input double   InpEntry      = 0.0;   // Entry price (0 = use current price at attach)
-input double   InpStopLoss   = 0.0;   // Stop loss price (required)
-input double   InpTakeProfit = 0.0;   // Take profit price (0 = none)
-input TradeDir InpDirection  = DIR_BUY;
-input double   InpRiskPct    = 1.0;   // Planned risk (% of equity) - display only
+input TradeDir InpDirection  = DIR_BUY;  // Fallback plan direction (no open position)
+input double   InpEntry      = 0.0;      // Fallback plan entry (0 = current price)
+input double   InpStopLoss   = 0.0;      // Fallback plan stop
+input double   InpTakeProfit = 0.0;      // Fallback plan target (0 = none)
+input bool     InpOnlyManual = true;     // Only guide manual positions (magic=0)
 
 string LN_ENTRY = "TC_ENTRY", LN_STOP = "TC_STOP", LN_TARGET = "TC_TARGET", LN_SUGG = "TC_SUGGESTED";
 
 void DrawLine(string name, double price, color col, string label)
   {
    if(price <= 0) { ObjectDelete(0, name); return; }
-   if(ObjectFind(0, name) < 0)
-      ObjectCreate(0, name, OBJ_HLINE, 0, 0, price);
+   if(ObjectFind(0, name) < 0) ObjectCreate(0, name, OBJ_HLINE, 0, 0, price);
    ObjectMove(0, name, 0, 0, price);
    ObjectSetInteger(0, name, OBJPROP_COLOR, col);
    ObjectSetInteger(0, name, OBJPROP_STYLE, STYLE_DASH);
@@ -33,30 +31,37 @@ void DrawLine(string name, double price, color col, string label)
    ObjectSetString(0, name, OBJPROP_TEXT, label);
   }
 
-double SuggestedStop(double entry, double riskDist, double r)
+double SuggestedStop(bool isBuy, double entry, double riskDist, double r)
   {
    if(r < 1.0) return 0.0;
    double lockR = (r < 2.0) ? 0.0 : MathMin(r - 1.0, 3.0);
-   return (InpDirection == DIR_BUY) ? entry + lockR * riskDist
-                                    : entry - lockR * riskDist;
+   return isBuy ? entry + lockR * riskDist : entry - lockR * riskDist;
   }
 
-int OnInit()
+bool FindPosition(ulong &ticket, bool &isBuy, double &entry, double &sl, double &tp, double &vol)
   {
-   if(InpStopLoss <= 0)
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
-      Print("TemboCompanionPanel: set InpStopLoss (required).");
-      return INIT_PARAMETERS_INCORRECT;
+      ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if(InpOnlyManual && PositionGetInteger(POSITION_MAGIC) != 0) continue;
+      entry = PositionGetDouble(POSITION_PRICE_OPEN);
+      sl    = PositionGetDouble(POSITION_SL);
+      tp    = PositionGetDouble(POSITION_TP);
+      vol   = PositionGetDouble(POSITION_VOLUME);
+      isBuy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      return true;
      }
-   return INIT_SUCCEEDED;
+   return false;
   }
+
+int OnInit() { return INIT_SUCCEEDED; }
 
 void OnDeinit(const int reason)
   {
-   ObjectDelete(0, LN_ENTRY);
-   ObjectDelete(0, LN_STOP);
-   ObjectDelete(0, LN_TARGET);
-   ObjectDelete(0, LN_SUGG);
+   ObjectDelete(0, LN_ENTRY); ObjectDelete(0, LN_STOP);
+   ObjectDelete(0, LN_TARGET); ObjectDelete(0, LN_SUGG);
    Comment("");
   }
 
@@ -65,30 +70,47 @@ void OnTick()
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick)) return;
    double mid = (tick.bid + tick.ask) / 2.0;
-   double entry = (InpEntry > 0) ? InpEntry : mid;
-   double riskDist = MathAbs(entry - InpStopLoss);
-   if(riskDist <= 0) return;
 
-   double r = (InpDirection == DIR_BUY) ? (mid - entry) / riskDist
-                                        : (entry - mid) / riskDist;
-   double sugg = SuggestedStop(entry, riskDist, r);
-   string dirTxt = (InpDirection == DIR_BUY) ? "BUY" : "SELL";
+   ulong ticket; bool isBuy; double entry, sl, tp, vol;
+   bool live = FindPosition(ticket, isBuy, entry, sl, tp, vol);
+   string header;
+   if(live)
+     {
+      isBuy = isBuy; // (dir from position)
+      header = "TEMBO COMPANION - LIVE MT5 POSITION #" + IntegerToString((long)ticket);
+     }
+   else
+     {
+      isBuy = (InpDirection == DIR_BUY);
+      entry = (InpEntry > 0) ? InpEntry : mid;
+      sl = InpStopLoss; tp = InpTakeProfit; vol = 0;
+      header = "TEMBO COMPANION - PLAN LEVELS (no open manual position)";
+     }
+
+   double riskDist = (sl > 0) ? MathAbs(entry - sl) : 0.0;
+   double r = 0.0;
+   if(riskDist > 0) r = isBuy ? (mid - entry) / riskDist : (entry - mid) / riskDist;
+   double sugg = (riskDist > 0) ? SuggestedStop(isBuy, entry, riskDist, r) : 0.0;
 
    DrawLine(LN_ENTRY, entry, clrGold, "ENTRY");
-   DrawLine(LN_STOP, InpStopLoss, clrTomato, "STOP");
-   DrawLine(LN_TARGET, InpTakeProfit, clrLimeGreen, "TARGET");
+   DrawLine(LN_STOP, sl, clrTomato, "STOP");
+   DrawLine(LN_TARGET, tp, clrLimeGreen, "TARGET");
    DrawLine(LN_SUGG, sugg, clrDodgerBlue, "SUGGESTED STOP");
 
-   string action = (r <= -1.0) ? "EXIT NOW - stop reached"
-                    : (r >= 1.0) ? "PROTECT PROFITS"
-                    : (r <= -0.5) ? "WATCH CLOSE - losing, do not add"
-                    : "HOLD PLAN";
-   Comment("TEMBO COMPANION (display only - no orders)\n",
-           _Symbol, " ", dirTxt, " | Now: ", DoubleToString(mid, _Digits), "\n",
-           "R: ", DoubleToString(r, 2), " | Action: ", action, "\n",
-           "Entry: ", DoubleToString(entry, _Digits),
-           "  Stop: ", DoubleToString(InpStopLoss, _Digits),
-           "  Risk: ", DoubleToString(InpRiskPct, 2), "%\n",
-           (sugg > 0 ? "Suggested stop: " + DoubleToString(sugg, _Digits) : "Suggested stop: (at +1R)"));
+   string action;
+   if(!live && sl <= 0)       action = "SET YOUR PLAN in EA inputs (entry/SL/TP)";
+   else if(live && sl <= 0)   action = "WARNING: no stop-loss on this position!";
+   else if(r <= -1.0)         action = "EXIT NOW - stop level reached";
+   else if(tp > 0 && ((isBuy && mid >= tp) || (!isBuy && mid <= tp))) action = "TARGET REACHED - secure profit";
+   else if(r >= 1.0)          action = "PROTECT PROFITS - move stop per blue line";
+   else if(r <= -0.5)         action = "WATCH CLOSE - losing, do not add";
+   else                       action = "HOLD PLAN";
+
+   Comment(header, "\n",
+           _Symbol, " ", (isBuy ? "BUY" : "SELL"), (live ? " " + DoubleToString(vol, 2) + " lots" : ""), " | Now: ", DoubleToString(mid, _Digits), "\n",
+           "R: ", DoubleToString(r, 2), " | ", action, "\n",
+           "Entry: ", DoubleToString(entry, _Digits), "  Stop: ", DoubleToString(sl, _Digits), "  Target: ", DoubleToString(tp, _Digits), "\n",
+           (sugg > 0 ? "Suggested stop: " + DoubleToString(sugg, _Digits) : "Suggested stop: (at +1R)"),
+           "\nDisplay only - Tembo never trades for you.");
   }
 //+------------------------------------------------------------------+

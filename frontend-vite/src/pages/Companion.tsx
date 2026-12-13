@@ -75,6 +75,17 @@ function checkTone(status: string): Tone {
 const inputCls =
   'w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-sm text-fg outline-none focus:border-gold/60';
 
+interface Mt5Pos {
+  ticket: number;
+  symbol: string;
+  type: string;
+  volume: number;
+  price_open: number;
+  price_current: number;
+  profit: number;
+  swap: number;
+}
+
 export default function Companion() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [closedPlans, setClosedPlans] = useState<Plan[]>([]);
@@ -84,6 +95,25 @@ export default function Companion() {
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [mt5Positions, setMt5Positions] = useState<Mt5Pos[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    const loadMt5 = async () => {
+      try {
+        const p = await apiGet<{ positions: Mt5Pos[] }>('/mt5/positions', { fresh: true });
+        if (alive) setMt5Positions(p.positions ?? []);
+      } catch {
+        /* MT5 panel simply stays empty when bridge is down */
+      }
+    };
+    void loadMt5();
+    const t = setInterval(() => void loadMt5(), 10000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
 
   const [instrument, setInstrument] = useState<string>('EUR/USD');
   const [direction, setDirection] = useState<'BUY' | 'SELL'>('BUY');
@@ -390,6 +420,25 @@ export default function Companion() {
               )}
             </Card>
           )}
+
+          <Card title="Your MT5 positions (live)" subtitle="Straight from your terminal — declare the same trade above and Tembo guides it">
+            {!mt5Positions.length ? (
+              <Empty title="No open MT5 positions">Trades you open in MT5 appear here live (refreshes every 10 seconds).</Empty>
+            ) : (
+              <ul className="divide-y divide-line">
+                {mt5Positions.map((p) => (
+                  <li key={p.ticket} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                    <span className="num font-semibold">{p.symbol}</span>
+                    <Pill tone={p.type === 'BUY' ? 'good' : 'bad'}>{p.type} {p.volume}</Pill>
+                    <span className="num text-xs text-muted">{p.price_open} → {p.price_current}</span>
+                    <span className={`num ml-auto text-xs font-semibold ${p.profit + p.swap < 0 ? 'text-down' : 'text-up'}`}>
+                      {(p.profit + p.swap).toFixed(2)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
 
           <Card title="Closed trades" subtitle="Your companion history — every result counted in R">
             {!closedPlans.length ? (
