@@ -60,6 +60,50 @@ async def _candles(instrument: str, timeframe: str):
     raise HTTPException(503, f"No live candles available ({'; '.join(errors) or 'no provider'}). Market may be closed.")
 
 
+_spread_stats_cache: dict = {"at": 0.0, "data": {}}
+
+
+def _measured_spread_stats(symbol: str) -> dict | None:
+    """Trailing measured spreads from the host MT5 collector (/spread_data).
+    Cached 10 min (briefing polls every 30s). None until samples exist."""
+    global _spread_stats_cache
+    import csv as _csv
+    import time as _time
+    from pathlib import Path as _Path
+
+    now = _time.monotonic()
+    if symbol in _spread_stats_cache["data"] and now - _spread_stats_cache["at"] < 600:
+        return _spread_stats_cache["data"][symbol]
+    base = _Path("/spread_data")
+    spreads: list[float] = []
+    if base.exists():
+        files = sorted(base.glob("spreads_*.csv"))[-3:]
+        for f in files:
+            try:
+                with f.open() as fh:
+                    for row in _csv.DictReader(fh):
+                        if row.get("symbol") == symbol:
+                            try:
+                                spreads.append(float(row["spread"]))
+                            except (ValueError, KeyError):
+                                pass
+            except OSError:
+                pass
+            if len(spreads) > 200_000:
+                break
+    result = None
+    if len(spreads) >= 100:
+        arr = sorted(spreads)
+        result = {
+            "samples": len(arr),
+            "median": arr[len(arr) // 2],
+            "p95": arr[min(len(arr) - 1, int(len(arr) * 0.95))],
+            "source": "measured MT5 spreads (trailing files)",
+        }
+    _spread_stats_cache = {"at": now, "data": {symbol: result}}
+    return result
+
+
 async def _mt5_account_and_positions(symbol: str | None = None):
     s = get_settings()
     if not s.mt5_bridge_url or not s.mt5_bridge_token:
@@ -160,10 +204,19 @@ async def briefing(
             .where(TradeCompanionPlan.status == "OPEN")
             .order_by(TradeCompanionPlan.created_at.desc())
         )).scalars().all()
-    from app.bot_signals import aggregate_heat, spread_too_wide
+    from app.bot_signals import aggregate_heat, spread_too_wide, vol_scaled_risk
 
     heat = aggregate_heat([float(p.risk_pct) for p in all_open_plans], risk_pct, cap_pct=2.0)
-    spread_wide = spread_too_wide(spread_info["spread"] if spread_info else None, atr)
+    measured_spread = _measured_spread_stats(mt5_symbol)
+    live_spread_val = spread_info["spread"] if spread_info else None
+    if measured_spread and live_spread_val is not None and atr:
+        spread_wide = float(live_spread_val) > max(measured_spread["p95"], 0.10 * atr)
+    else:
+        spread_wide = spread_too_wide(live_spread_val, atr)
+    _atr_series = [s.atr_14 for s in snapshots if s.atr_14]
+    _atr_median = float(sorted(_atr_series[-100:])[len(_atr_series[-100:]) // 2]) if _atr_series else None
+    vol_scaler = vol_scaled_risk(risk_pct, atr, _atr_median)
+    effective_risk_pct = vol_scaler["applied_risk_pct"]
 
     equity = account_equity
     equity_source = "manual override"
@@ -182,7 +235,7 @@ async def briefing(
     risk_plan = None
     if atr and equity > 0:
         stop_dist = stop_mult * atr
-        risk_amount = equity * risk_pct / 100.0
+        risk_amount = equity * effective_risk_pct / 100.0
         size_units = risk_amount / stop_dist if stop_dist > 0 else None
         risk_plan = {
             "equity": round(equity, 2), "equity_source": equity_source,
@@ -199,6 +252,9 @@ async def briefing(
             risk_plan["suggested_target_2r"] = round(float(ref + d * 2 * stop_dist), 6)
         risk_plan["aggregate_heat"] = heat
         risk_plan["live_spread"] = spread_info
+        risk_plan["measured_spread"] = measured_spread
+        risk_plan["vol_scaler"] = {**vol_scaler, "atr_median_100": _atr_median}
+        risk_plan["effective_risk_pct"] = effective_risk_pct
 
     floating_pct = None
     if account and equity > 0:
@@ -243,8 +299,9 @@ async def briefing(
                   f"(cap {heat['cap_pct']}%). Close a plan or reduce risk first.")
     elif spread_wide:
         decision = "NO_TRADE"
-        reason = (f"Spread veto: live MT5 spread {spread_info['spread'] if spread_info else '?'} is wider than 25% of ATR "
-                  f"({atr}). Costs would eat the edge — wait for normal spread.")
+        _thr = f"measured p95 {measured_spread['p95']}" if measured_spread else f"25% of ATR ({atr})"
+        reason = (f"Spread veto: live MT5 spread {live_spread_val} exceeds {_thr}. "
+                  "Costs would eat the edge — wait for normal spread.")
     elif str(macro.level).upper() == "HIGH":
         decision, reason = "NO_TRADE", f"Macro news risk is HIGH ({macro.reason}). Stand aside until the event passes."
     elif strategy_signal and risk_plan:

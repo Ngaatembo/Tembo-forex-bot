@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from app.bot_signals import aggregate_heat, donchian_state, mt5_guard_issues, session_state, spread_too_wide
+from app.bot_signals import aggregate_heat, donchian_state, mt5_guard_issues, session_state, spread_too_wide, vol_scaled_risk
 
 
 def _series(price_path):
@@ -42,6 +42,13 @@ def test_heat_cap_and_spread_veto():
     assert spread_too_wide(6.0, 20.0) is True   # 30% of ATR
     assert spread_too_wide(2.0, 20.0) is False
     assert spread_too_wide(None, 20.0) is False
+
+
+def test_vol_scaler_down_only():
+    # ATR double its median -> scale floored at 0.5, never above requested
+    assert vol_scaled_risk(1.0, 40.0, 20.0)["applied_risk_pct"] == 0.625
+    assert vol_scaled_risk(1.0, 10.0, 20.0)["applied_risk_pct"] == 1.0  # low vol: unchanged, never lever up
+    assert vol_scaled_risk(1.0, None, None)["applied_risk_pct"] == 1.0
 
 
 def test_session_state_range_and_fire():

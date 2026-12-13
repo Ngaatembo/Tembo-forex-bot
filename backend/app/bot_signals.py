@@ -57,6 +57,19 @@ def spread_too_wide(spread: float | None, atr: float | None, threshold: float = 
     return float(spread) > threshold * float(atr)
 
 
+def vol_scaled_risk(risk_pct: float, atr: float | None, atr_median_100: float | None) -> dict:
+    """Conditional DOWN-ONLY vol scaler (wave-2 spec): cut risk only when
+    current ATR exceeds 1.25x its 100-bar median; floor 0.5x; never lever up
+    (ATR stops already scale ~1/sigma, so full vol-targeting adds nothing)."""
+    if not atr or not atr_median_100 or atr_median_100 <= 0:
+        return {"applied_risk_pct": float(risk_pct), "vol_ratio": None, "scale": 1.0}
+    ratio = float(atr) / float(atr_median_100)
+    scale = 1.0
+    if ratio > 1.25:
+        scale = max(0.5, 1.25 / ratio)
+    return {"applied_risk_pct": round(float(risk_pct) * scale, 4), "vol_ratio": round(ratio, 3), "scale": round(scale, 3)}
+
+
 def mt5_guard_issues(positions: list[dict], open_plans: list[dict]) -> list[dict]:
     """Guardrail check for live MT5 positions (pure).
 

@@ -26,6 +26,8 @@ services:
     volumes:
       # Research artifacts (trial registry, harness reports) persist on the host.
       - ./research:/research
+      # Measured MT5 spreads collected on the host (read-only).
+      - ./bridge/spread_data:/spread_data:ro
     depends_on:
       db:
         condition: service_healthy
