@@ -25,8 +25,10 @@ export default function Paper() {
 
   return (
     <div>
-      <PageHeader title="Paper account" action={<RefreshButton onClick={reloadAll} loading={loading} />}>
-        Simulated trading only. Every trade here passed the full chain: selector, research gate, macro check, risk engine and kill switch.
+      <PageHeader title="Paper simulation" action={<RefreshButton onClick={reloadAll} loading={loading} />}>
+        Simulated fills on REAL live prices, starting from a fictional $10,000 — this is a simulator, not your money.
+        Every simulated trade passed the full chain: selector, research gate, macro check, risk engine and kill switch.
+        For your real broker account and positions, use the <span className="font-medium text-fg">MT5 live</span> tab.
       </PageHeader>
 
       {a?.note && (

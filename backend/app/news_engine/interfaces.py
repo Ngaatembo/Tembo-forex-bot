@@ -35,6 +35,10 @@ class MockEconomicCalendarProvider(EconomicCalendarProvider):
 def get_news_provider(provider_name: str) -> NewsProvider:
     if provider_name == "mock":
         return MockNewsProvider()
+    if provider_name == "rss_central_banks":
+        from app.news_engine.providers.central_bank_rss import CentralBankRssNewsProvider
+
+        return CentralBankRssNewsProvider()
     if provider_name == "finnhub":
         from app.news_engine.providers.finnhub_news import FinnhubNewsProvider
 

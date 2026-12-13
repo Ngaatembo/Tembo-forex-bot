@@ -113,10 +113,10 @@ export default function App() {
         <div className="mt-auto space-y-3">
           <div className="rounded-xl border border-line bg-panel p-3 text-xs text-muted">
             <div className="flex items-center gap-2 font-medium text-fg">
-              <ShieldCheck className="h-4 w-4 text-up" /> Paper trading only
+              <ShieldCheck className="h-4 w-4 text-up" /> Live data · advisory only
             </div>
             <p className="mt-1 leading-relaxed">
-              {health.data?.live_execution_enabled ? 'Warning: the backend reports live execution enabled.' : 'Live execution is disabled on the backend. No real money is used.'}
+              Real Deriv + MT5 prices and your real MT5 account. Tembo never places orders — guidance only, you execute in MT5.
             </p>
           </div>
           <div className="truncate text-[10px] text-faint" title={API_BASE_URL}>

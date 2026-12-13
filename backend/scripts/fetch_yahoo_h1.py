@@ -21,6 +21,7 @@ from pathlib import Path
 SYMBOLS = {
     "EUR/USD": "EURUSD=X",
     "GBP/USD": "GBPUSD=X",
+    "USD/JPY": "USDJPY=X",
     "XAU/USD": "GC=F",  # proxy: gold futures, not spot XAU/USD
 }
 OUT_DIR = Path(__file__).resolve().parents[2] / "research" / "h1_history"

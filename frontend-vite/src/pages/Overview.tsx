@@ -120,7 +120,7 @@ function ResearchCard({ go }: { go: (r: string) => void }) {
   return (
     <Card
       title="Where the research stands"
-      subtitle={`Walk-forward test on ${snapshot.data_period}`}
+      subtitle={`Historical walk-forward research on ${snapshot.data_period} (snapshot ${snapshot.snapshot_date}) — past results, not live performance`}
       action={
         <button onClick={() => go('research')} className="text-xs font-medium text-gold">
           Details
