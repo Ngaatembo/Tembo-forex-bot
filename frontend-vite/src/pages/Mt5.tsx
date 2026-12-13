@@ -91,7 +91,7 @@ export default function Mt5() {
           <span className="font-medium">MT5 is not connected yet.</span>{' '}
           {status.detail || status.setup_hint || 'Start the bridge beside your logged-in MT5 terminal.'}
           <span className="mt-1 block text-[11px]">
-            Setup: 1) Install MT5 from your broker and log in (demo first). 2) Run <span className="num">bridge\start-mt5-bridge.ps1</span> on this PC.
+            Setup: 1) Install MT5 from your broker and log in (demo first is fine). 2) Run <span className="num">bridge\start-mt5-bridge.ps1</span> on this PC.
             3) Tembo picks it up automatically — this page refreshes every 10 seconds.
           </span>
         </Notice>
@@ -179,9 +179,10 @@ export default function Mt5() {
           </Card>
           <Card title="How Tembo uses MT5">
             <p className="text-xs leading-relaxed text-muted">
-              Read-only mirror: account, equity and open positions stream into Tembo for display alongside
-              companion guidance. Orders stay where you place them — in MT5. Demo first; a REAL account
-              badge appears if a real login is ever connected, still read-only.
+              Read-only mirror: account, equity and open positions stream into Tembo alongside companion
+              guidance. Orders stay where you place them — in MT5. The numbers are live from your terminal;
+              this login is a broker demo (practice money on the real platform). Connect a funded account
+              any time and the same page shows real money — still read-only, still yours to execute.
             </p>
           </Card>
         </div>

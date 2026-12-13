@@ -61,7 +61,6 @@ function SystemCard() {
     ['Market data', data?.market_data],
     ['News', data?.news_service],
     ['Database', data?.database],
-    ['Paper broker', data?.paper_broker],
     ['AI service', data?.ai_service],
   ];
   return (
@@ -163,7 +162,7 @@ function ResearchCard({ go }: { go: (r: string) => void }) {
           );
         })}
         <p className="border-t border-line pt-3 text-xs leading-relaxed text-muted">
-          Latest (25 Sep 2026): the gold breakout stayed profitable on unseen 2024–26 data with real costs, mostly from long trades in gold's uptrend. Next step is live paper trading, not real money.
+          Latest (25 Sep 2026): the gold breakout stayed profitable on unseen 2024–26 data with real costs, mostly from long trades in gold's uptrend. It is now in forward testing on live data — see Bot Briefing.
         </p>
       </div>
     </Card>
@@ -210,7 +209,6 @@ function EventsCard({ go }: { go: (r: string) => void }) {
 }
 
 export default function Overview({ go }: { go: (r: string) => void }) {
-  const health = useApi<Health>('/health');
   return (
     <div>
       <PageHeader title="Overview">
@@ -221,11 +219,9 @@ export default function Overview({ go }: { go: (r: string) => void }) {
       <div className="mb-4 flex items-center gap-3 rounded-2xl border border-up/20 bg-up-soft/40 px-4 py-3">
         <ShieldCheck className="h-5 w-5 shrink-0 text-up" />
         <p className="text-sm">
-          <span className="font-medium">Paper trading only.</span>{' '}
+          <span className="font-medium">Live data, advisory only.</span>{' '}
           <span className="text-muted">
-            {health.data && health.data.live_execution_enabled
-              ? 'Warning: the backend reports live execution as enabled.'
-              : 'Live execution is off. Nothing here places real trades.'}
+            Real prices + your real MT5 account. Nothing here places trades — you execute in MT5.
           </span>
         </p>
       </div>

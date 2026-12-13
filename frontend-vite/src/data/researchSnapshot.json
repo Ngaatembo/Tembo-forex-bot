@@ -435,6 +435,6 @@
     "net_pnl": 904.96
    }
   },
-  "verdict": "Edge held on unseen data, but it is regime-dependent (profit came from long trades in a strong gold uptrend) and fragile (the 5 best trades made nearly all the profit). Good enough to paper trade live. Not good enough for real money yet."
+  "verdict": "Edge held on unseen data, but it is regime-dependent (profit came from long trades in a strong gold uptrend) and fragile (the 5 best trades made nearly all the profit). Good enough to forward-test live. Not good enough for real money yet."
  }
 }

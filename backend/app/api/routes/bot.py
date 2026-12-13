@@ -60,10 +60,10 @@ async def _candles(instrument: str, timeframe: str):
     raise HTTPException(503, f"No live candles available ({'; '.join(errors) or 'no provider'}). Market may be closed.")
 
 
-async def _mt5_account_and_positions():
+async def _mt5_account_and_positions(symbol: str | None = None):
     s = get_settings()
     if not s.mt5_bridge_url or not s.mt5_bridge_token:
-        return None, []
+        return None, [], None
     headers = {"Authorization": f"Bearer {s.mt5_bridge_token}"}
     base = s.mt5_bridge_url.rstrip("/")
     try:
@@ -72,9 +72,16 @@ async def _mt5_account_and_positions():
             pos = await client.get(f"{base}/positions")
             account = acc.json() if acc.status_code == 200 else None
             positions = pos.json().get("positions", []) if pos.status_code == 200 else []
-            return account, positions
+            spread_info = None
+            if symbol:
+                pr = await client.get(f"{base}/price", params={"symbol": symbol})
+                if pr.status_code == 200:
+                    body = pr.json()
+                    spread_info = {"bid": body.get("bid"), "ask": body.get("ask"),
+                                   "spread": (float(body["ask"]) - float(body["bid"])) if body.get("ask") is not None else None}
+            return account, positions, spread_info
     except Exception:
-        return None, []
+        return None, [], None
 
 
 @router.get("/forward/status")
@@ -143,9 +150,20 @@ async def briefing(
     macro_events = await get_upcoming_macro_events(lookahead_hours=2, lookback_hours=0)
     macro = compute_macro_event_risk(instrument, macro_events)
 
-    account, positions = await _mt5_account_and_positions()
     mt5_symbol = {"EUR/USD": "EURUSD", "GBP/USD": "GBPUSD", "USD/JPY": "USDJPY", "XAU/USD": "XAUUSD"}[instrument]
+    account, positions, spread_info = await _mt5_account_and_positions(mt5_symbol)
     mt5_open = [p for p in positions if p.get("symbol") == mt5_symbol]
+
+    async with AsyncSessionLocal() as db:
+        all_open_plans = (await db.execute(
+            select(TradeCompanionPlan)
+            .where(TradeCompanionPlan.status == "OPEN")
+            .order_by(TradeCompanionPlan.created_at.desc())
+        )).scalars().all()
+    from app.bot_signals import aggregate_heat, spread_too_wide
+
+    heat = aggregate_heat([float(p.risk_pct) for p in all_open_plans], risk_pct, cap_pct=2.0)
+    spread_wide = spread_too_wide(spread_info["spread"] if spread_info else None, atr)
 
     equity = account_equity
     equity_source = "manual override"
@@ -179,6 +197,8 @@ async def briefing(
             risk_plan["suggested_entry"] = round(float(ref), 6)
             risk_plan["suggested_stop"] = round(float(ref - d * stop_dist), 6)
             risk_plan["suggested_target_2r"] = round(float(ref + d * 2 * stop_dist), 6)
+        risk_plan["aggregate_heat"] = heat
+        risk_plan["live_spread"] = spread_info
 
     floating_pct = None
     if account and equity > 0:
@@ -187,6 +207,14 @@ async def briefing(
         decision = "NO_TRADE"
         reason = (f"Equity breaker tripped: floating loss {floating_pct:.2f}% of equity (limit −1.5%). "
                   "No new signals until you review and the drawdown recovers.")
+    elif heat["exceeded"]:
+        decision = "NO_TRADE"
+        reason = (f"Aggregate heat cap: open plans already risk {heat['existing_pct']}% + this {risk_pct}% = {heat['total_pct']}% "
+                  f"(cap {heat['cap_pct']}%). Close a plan or reduce risk first.")
+    elif spread_wide:
+        decision = "NO_TRADE"
+        reason = (f"Spread veto: live MT5 spread {spread_info['spread'] if spread_info else '?'} is wider than 25% of ATR "
+                  f"({atr}). Costs would eat the edge — wait for normal spread.")
     elif str(macro.level).upper() == "HIGH":
         decision, reason = "NO_TRADE", f"Macro news risk is HIGH ({macro.reason}). Stand aside until the event passes."
     elif strategy_signal and risk_plan:
@@ -199,15 +227,7 @@ async def briefing(
         decision, reason = "NO_TRADE", "No strategy signal on the last completed candle. Patience is a position."
 
     companion = None
-    async with AsyncSessionLocal() as db:
-        plan = (await db.execute(
-            select(TradeCompanionPlan)
-            .where(TradeCompanionPlan.instrument == instrument, TradeCompanionPlan.status == "OPEN")
-            .order_by(TradeCompanionPlan.created_at.desc())
-        )).scalars().first()
-        all_open_plans = (await db.execute(
-            select(TradeCompanionPlan).where(TradeCompanionPlan.status == "OPEN")
-        )).scalars().all()
+    plan = next((p for p in all_open_plans if p.instrument == instrument), None)
     guard_issues = mt5_guard_issues(
         positions,
         [{"instrument": p.instrument, "direction": p.direction} for p in all_open_plans],

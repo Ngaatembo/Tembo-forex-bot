@@ -69,11 +69,14 @@ export default function Research() {
   const base = useApi<Baseline>('/research/baseline');
   const sel = snapshot.selector.find((x) => x.instrument === inst)!;
   const fixed = snapshot.fixed_strategies.filter((f) => f.instrument === inst);
+  const allCands = cands.data ?? [];
+  const shownCands = allCands.filter((c) => c.verdict !== 'REJECTED').slice(0, 6);
+  const hiddenCands = allCands.length - shownCands.length;
 
   return (
     <div>
       <PageHeader title="Research">
-        Every strategy must prove itself on data it has never seen before it can be paper traded. This is the evidence so far.
+        Every strategy must prove itself on data it has never seen before Tembo will signal it live. This page is the evidence archive — for today’s live call, use Bot Briefing.
       </PageHeader>
 
       <div className="mb-4">
@@ -157,7 +160,7 @@ export default function Research() {
             </div>
           ) : (
             <ul className="divide-y divide-line">
-              {(cands.data ?? []).map((c) => (
+              {shownCands.map((c) => (
                 <li key={c.candidate_id} className="px-4 py-3 sm:px-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -172,6 +175,11 @@ export default function Research() {
                 </li>
               ))}
             </ul>
+          )}
+          {hiddenCands > 0 && (
+            <p className="border-t border-line px-4 py-2.5 text-[11px] text-faint">
+              …plus {hiddenCands} rejected candidates kept in the registry. Failures are evidence too — they’re just not cluttering your daily view.
+            </p>
           )}
         </Card>
 

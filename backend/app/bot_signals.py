@@ -42,6 +42,21 @@ def donchian_state(closes, highs, lows, entry_channel: int = 24, ema_period: int
     }
 
 
+def aggregate_heat(existing_risks: list[float], new_risk_pct: float, cap_pct: float = 2.0) -> dict:
+    """Portfolio heat cap (Phase A): sum of open companion-plan risks + new risk."""
+    existing = round(float(sum(existing_risks or [])), 3)
+    total = round(existing + float(new_risk_pct), 3)
+    return {"existing_pct": existing, "new_pct": float(new_risk_pct), "total_pct": total,
+            "cap_pct": cap_pct, "exceeded": total > cap_pct}
+
+
+def spread_too_wide(spread: float | None, atr: float | None, threshold: float = 0.25) -> bool:
+    """Spread veto: live spread wider than 25% of ATR means costs eat the edge."""
+    if spread is None or atr is None or atr <= 0:
+        return False
+    return float(spread) > threshold * float(atr)
+
+
 def mt5_guard_issues(positions: list[dict], open_plans: list[dict]) -> list[dict]:
     """Guardrail check for live MT5 positions (pure).
 

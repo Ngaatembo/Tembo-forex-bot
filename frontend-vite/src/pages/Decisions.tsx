@@ -65,6 +65,10 @@ export default function Decisions() {
                   </div>
                 </div>
                 <p className="mt-4 text-sm leading-relaxed text-muted">{data.reason}</p>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  In plain English: the best candidate still needs more forward-test proof before Tembo trusts it.
+                  For today’s live call use <span className="font-medium text-fg">Bot Briefing</span> — this page is the evidence archive.
+                </p>
                 {data.research_recommendation && (
                   <div className="mt-4">
                     <Notice tone="info">
@@ -88,7 +92,12 @@ export default function Decisions() {
                       return (
                         <li key={c.config_id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
                           <div className="min-w-0">
-                            <div className="num truncate text-xs text-fg">{c.config_id}</div>
+                            <div className="truncate text-xs font-medium text-fg">
+                              {(() => {
+                                const p = c.config_id.split('_');
+                                return `${humanize(p[3] ?? 'candidate')}${p[4] ? ` (${p[4]})` : ''} — ${p[1]?.toUpperCase().replace('USD', '') ?? ''}/${p[2]?.toUpperCase() ?? ''}`.trim();
+                              })()}
+                            </div>
                             <div className="mt-0.5 truncate text-xs text-muted">{c.reason}</div>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">

@@ -51,6 +51,8 @@ interface Briefing {
     suggested_entry?: number;
     suggested_stop?: number;
     suggested_target_2r?: number;
+    aggregate_heat?: { total_pct: number; cap_pct: number; exceeded: boolean };
+    live_spread?: { spread: number | null } | null;
   } | null;
   mt5_guard?: { ticket: number; symbol: string; type: string; issues: string[] }[];
   mt5: { connected: boolean; open_positions_this_symbol: unknown[] };
@@ -190,6 +192,12 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
                   <KV k="Risk amount" v={<span className="num">{money(data.risk_plan.risk_amount)}</span>} />
                   <KV k="Stop distance" v={<span className="num">{price(data.risk_plan.stop_distance, instrument)}</span>} />
                   <KV k="Size (approx units)" v={<span className="num font-semibold">{data.risk_plan.size_units_approx ?? '—'}</span>} />
+                  {data.risk_plan.aggregate_heat && (
+                    <KV k="Aggregate heat" v={<span className="num">{data.risk_plan.aggregate_heat.total_pct}% / {data.risk_plan.aggregate_heat.cap_pct}% cap</span>} />
+                  )}
+                  {data.risk_plan.live_spread?.spread != null && (
+                    <KV k="Live MT5 spread" v={<span className="num">{data.risk_plan.live_spread.spread}</span>} />
+                  )}
                   {data.risk_plan.suggested_entry != null && (
                     <>
                       <KV k="Suggested entry" v={<span className="num">{price(data.risk_plan.suggested_entry, instrument)}</span>} />

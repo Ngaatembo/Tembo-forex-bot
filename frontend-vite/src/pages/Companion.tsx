@@ -120,7 +120,7 @@ export default function Companion() {
   const [entry, setEntry] = useState('');
   const [stop, setStop] = useState('');
   const [target, setTarget] = useState('');
-  const [riskPct, setRiskPct] = useState('1');
+  const [riskPct, setRiskPct] = useState('0.5');
   const [thesis, setThesis] = useState('');
 
   const loadPlans = useCallback(async () => {
@@ -279,7 +279,7 @@ export default function Companion() {
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-faint">Risk (% of account, max 5)</label>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-faint">Risk (% of account — 0.5 recommended, max 5)</label>
               <input className={inputCls} inputMode="decimal" value={riskPct} onChange={(e) => setRiskPct(e.target.value)} />
             </div>
             <div>
@@ -305,8 +305,8 @@ export default function Companion() {
           <Card title="2 · Your open trades" subtitle="Select a trade — Tembo walks with you until you close it">
             {!plans.length ? (
               <Empty title="No open trade plans yet">
-                Declare a plan on the left. When you take a trade (paper, demo, or real — Tembo only tracks the plan
-                you type here), Tembo supports you through it instead of just sending a notification.
+                Declare a plan on the left. When you take a trade in MT5, Tembo supports you through it
+                instead of just sending a notification.
               </Empty>
             ) : (
               <ul className="space-y-2">

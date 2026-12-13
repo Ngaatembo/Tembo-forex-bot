@@ -94,13 +94,27 @@ async def get_data_status() -> dict:
     settings = get_settings()
     from app.api.routes.health import _market_data_status
 
-    market_data_status = "mock" if settings.market_data_provider == "mock" else (
-        "unavailable" if not settings.market_data_api_key else _market_data_status(settings.market_data_provider)
-    )
+    # Keyless providers (Deriv public, MT5 bridge, central-bank RSS) must not
+    # be reported unavailable just because no paid API key is configured.
+    if settings.market_data_provider == "mock":
+        market_data_status = "mock"
+    elif settings.market_data_provider == "mt5_bridge" and not (settings.mt5_bridge_url and settings.mt5_bridge_token):
+        market_data_status = "unavailable"
+    elif settings.market_data_provider in ("deriv", "mt5_bridge"):
+        market_data_status = _market_data_status(settings.market_data_provider)
+    elif not settings.market_data_api_key:
+        market_data_status = "unavailable"
+    else:
+        market_data_status = _market_data_status(settings.market_data_provider)
 
-    news_status = "mock" if settings.news_provider == "mock" else (
-        "unavailable" if not settings.news_api_key else "configured"
-    )
+    if settings.news_provider == "mock":
+        news_status = "mock"
+    elif settings.news_provider == "rss_central_banks":
+        news_status = "configured"  # free official RSS, no key needed
+    elif not settings.news_api_key:
+        news_status = "unavailable"
+    else:
+        news_status = "configured"
     calendar_status = (
         "mock"
         if settings.economic_calendar_provider == "mock"

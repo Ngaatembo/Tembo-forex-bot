@@ -102,7 +102,7 @@ export function LoadingBlock({ rows = 3 }: { rows?: number }) {
 export function ErrorBlock({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
   const hint =
     error.kind === 'network'
-      ? 'The server may be asleep or your connection dropped. Try again in a moment.'
+      ? 'Tembo on this PC may be restarting or the tunnel dropped. Wait a few seconds and retry — live data loads by itself.'
       : error.kind === 'timeout'
         ? 'Tembo on this PC may still be starting (Docker). Try again in a few seconds.'
         : null;

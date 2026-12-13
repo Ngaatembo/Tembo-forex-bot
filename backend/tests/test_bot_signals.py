@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from app.bot_signals import donchian_state, mt5_guard_issues, session_state
+from app.bot_signals import aggregate_heat, donchian_state, mt5_guard_issues, session_state, spread_too_wide
 
 
 def _series(price_path):
@@ -34,6 +34,14 @@ def test_mt5_guard_catches_accidental_trade_without_sl_or_plan():
         [{"instrument": "XAU/USD", "direction": "BUY"}],
     )
     assert planned == []
+
+
+def test_heat_cap_and_spread_veto():
+    assert aggregate_heat([0.5, 1.0], 0.5)["exceeded"] is False  # total 2.0 == cap
+    assert aggregate_heat([1.0, 1.0], 0.5)["exceeded"] is True
+    assert spread_too_wide(6.0, 20.0) is True   # 30% of ATR
+    assert spread_too_wide(2.0, 20.0) is False
+    assert spread_too_wide(None, 20.0) is False
 
 
 def test_session_state_range_and_fire():

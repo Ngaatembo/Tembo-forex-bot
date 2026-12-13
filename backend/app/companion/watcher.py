@@ -61,7 +61,7 @@ async def _mt5_guard_alerts() -> int:
     from app.bot_signals import mt5_guard_issues
     from app.api.routes.bot import _mt5_account_and_positions
 
-    _account, positions = await _mt5_account_and_positions()
+    _account, positions, _spread = await _mt5_account_and_positions()
     if not positions:
         return 0
     async with AsyncSessionLocal() as db:

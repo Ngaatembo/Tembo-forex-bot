@@ -16,11 +16,11 @@ type RouteKey = 'overview' | 'decisions' | 'markets' | 'bot' | 'companion' | 'mt
 
 const ROUTES: { key: RouteKey; label: string; short: string; icon: ComponentType<{ className?: string }>; page: ComponentType<{ go: (r: string) => void }> }[] = [
   { key: 'overview', label: 'Overview', short: 'Home', icon: LayoutDashboard, page: Overview },
-  { key: 'decisions', label: 'Decisions', short: 'Decide', icon: Scale, page: Decisions },
+  { key: 'bot', label: 'Bot briefing', short: 'Bot', icon: Bot, page: BotBriefing },
   { key: 'markets', label: 'Markets', short: 'Markets', icon: CandlestickChart, page: Markets },
   { key: 'companion', label: 'Trade Companion', short: 'Companion', icon: HeartHandshake, page: Companion },
   { key: 'mt5', label: 'MT5 live', short: 'MT5', icon: Terminal, page: Mt5 },
-  { key: 'bot', label: 'Bot briefing', short: 'Bot', icon: Bot, page: BotBriefing },
+  { key: 'decisions', label: 'Decisions', short: 'Decide', icon: Scale, page: Decisions },
   { key: 'research', label: 'Research', short: 'Research', icon: FlaskConical, page: Research },
   { key: 'news', label: 'News & calendar', short: 'News', icon: Newspaper, page: News },
 ];
@@ -51,7 +51,7 @@ function StatusChip({ health, loading, waking }: { health: Health | null; loadin
   let text = 'Connecting…';
   if (waking) {
     tone = 'warn';
-    text = 'Waking server…';
+    text = 'Connecting…';
   } else if (health) {
     tone = health.status === 'ok' ? 'good' : 'warn';
     text = health.status === 'ok' ? 'Backend online' : 'Backend online · degraded';
