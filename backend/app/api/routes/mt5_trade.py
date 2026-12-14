@@ -234,10 +234,15 @@ async def demo_trade_proposal() -> dict:
 
 @router.post("/confirm")
 async def demo_trade_confirm(payload: dict) -> dict:
-    signed = _verify(str(payload.get("token", "")).strip())
     settings = get_settings()
     if not settings.enable_demo_execution:
         raise HTTPException(status_code=403, detail="Demo execution is switched off.")
+    if not settings.demo_execution_pin:
+        raise HTTPException(status_code=403, detail="DEMO_EXECUTION_PIN is not set, so no order can be confirmed.")
+    if not hmac.compare_digest(str(payload.get("pin", "")), settings.demo_execution_pin):
+        raise HTTPException(status_code=403, detail="Wrong trade PIN.")
+
+    signed = _verify(str(payload.get("token", "")).strip())
 
     from app.api.routes.live import live_decision
 

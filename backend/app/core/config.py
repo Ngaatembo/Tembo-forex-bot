@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     demo_execution_config_id: str = "vsc_exp4_usdjpy_h1_breakout_55"
     demo_execution_risk_pct: float = 0.5
     demo_execution_max_lots: float = 0.05
+    # Extra gate on top of the family password: the confirm endpoint refuses
+    # to place anything without this PIN. Family members can see the proposal
+    # but cannot execute it. Empty = execution refuses to run at all.
+    demo_execution_pin: str = ""
     enable_paper_runtime: bool = False
     paper_runtime_interval_seconds: int = 900
 

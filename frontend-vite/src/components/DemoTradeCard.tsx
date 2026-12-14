@@ -67,6 +67,7 @@ export default function DemoTradeCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filled, setFilled] = useState<ConfirmResult | null>(null);
+  const [pin, setPin] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -90,11 +91,16 @@ export default function DemoTradeCard() {
 
   async function confirm() {
     if (!proposal?.token) return;
+    if (!pin.trim()) {
+      setError('Enter the trade PIN to confirm.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const res = await apiPost<ConfirmResult>('/mt5/trade/confirm', { token: proposal.token });
+      const res = await apiPost<ConfirmResult>('/mt5/trade/confirm', { token: proposal.token, pin: pin.trim() });
       setFilled(res);
+      setPin('');
       setProposal({ available: false, reason: 'Trade placed. Waiting for the next signal.' });
       void load();
     } catch (e) {
@@ -160,14 +166,27 @@ export default function DemoTradeCard() {
             Demo account {proposal.account?.login} · balance {money(proposal.account?.balance)} ·{' '}
             {proposal.account?.trade_mode}. Confirm within {proposal.expires_in_seconds}s or the proposal expires.
           </p>
-          <button
-            onClick={() => void confirm()}
-            disabled={busy}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-gold px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
-          >
-            <Zap className="h-4 w-4" />
-            {busy ? 'Sending to MT5…' : `Confirm ${proposal.direction} ${proposal.volume} lots on demo`}
-          </button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              inputMode="numeric"
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              placeholder="Trade PIN"
+              className="w-32 rounded-lg border border-line-2 bg-panel px-3 py-2 text-sm text-fg outline-none focus:border-gold"
+            />
+            <button
+              onClick={() => void confirm()}
+              disabled={busy}
+              className="inline-flex items-center gap-2 rounded-lg bg-gold px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
+            >
+              <Zap className="h-4 w-4" />
+              {busy ? 'Sending to MT5…' : `Confirm ${proposal.direction} ${proposal.volume} lots on demo`}
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            The PIN is the owner's. Family logins can see this card but cannot place the order without it.
+          </p>
         </div>
       )}
 
