@@ -70,7 +70,10 @@ class Settings(BaseSettings):
     # per symbol+direction. The confirmation card shows the total risk
     # before anything is sent; the PIN press is the consent.
     demo_execution_max_orders: int = 10
-    demo_execution_max_total_risk_pct: float = 5.0
+    # Discipline lock (owner-agreed 2026-12-14): total risk per signal +
+    # direction capped at 1% until the forward test produces real statistics
+    # (interim gate: >=100 closed trades / >=3 months). Raise only on data.
+    demo_execution_max_total_risk_pct: float = 1.0
     # Extra gate on top of the family password: the confirm endpoint refuses
     # to place anything without this PIN. Family members can see the proposal
     # but cannot execute it. Empty = execution refuses to run at all.

@@ -176,7 +176,7 @@ export default function SignalTradeCard({
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-muted">Orders under this signal:</span>
-            {[1, 2, 3, 5, 10].map((n) => (
+            {[1, 2].map((n) => (
               <button
                 key={n}
                 onClick={() => setQty(n)}
@@ -191,9 +191,10 @@ export default function SignalTradeCard({
               = {proposal.total_volume} lots total · risk {money(proposal.total_risk_usd)} ({proposal.total_risk_pct}% if
               all stopped). Each order risks {proposal.risk_pct}% — ×{proposal.quantity ?? qty} multiplies profit
               <span className="text-fg"> and loss</span> by the same factor. Hard cap {money(proposal.risk_budget_usd)}{' '}
-              (5%) per direction, counting what you already hold.
+              (1% discipline rule) per direction, counting what you already hold.
               {(proposal.existing_risk_usd ?? 0) > 0 &&
-                ` Already open in this direction: ${money(proposal.existing_risk_usd)} at risk, counted inside the cap.`}
+                ` Already open in this direction: ${money(proposal.existing_risk_usd)} at risk, counted inside the cap.`}{' '}
+              (One-pair rule: bot orders run on USD/JPY only until the forward test has real statistics.)
             </span>
           </div>
           {proposal.strategy?.evidence_note && (
@@ -221,7 +222,7 @@ export default function SignalTradeCard({
               <Zap className="h-4 w-4" />
               {busy
                 ? 'Sending to MT5…'
-                : `Place ${proposal.direction} ${proposal.total_volume ?? proposal.volume} lots on demo${qty > 1 ? ` (${qty} orders)` : ''}`}
+                : `Place ${proposal.direction} ${proposal.total_volume ?? proposal.volume} lots on demo${(proposal.quantity ?? qty) > 1 ? ` (${proposal.quantity} orders)` : ''}`}
             </button>
           </div>
           <p className="mt-2 text-xs text-muted">

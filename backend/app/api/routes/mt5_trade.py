@@ -414,6 +414,16 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
     if instrument not in BRIEFING_INSTRUMENTS:
         return {"available": False, "instrument": instrument,
                 "reason": f"Demo-confirm is not enabled for {instrument}. Use one of {sorted(BRIEFING_INSTRUMENTS)}."}
+    # Discipline lock (owner-agreed 2026-12-14): one primary pair at a time.
+    # New bot orders only on the configured primary instrument until the
+    # forward test has real statistics. Managing existing positions
+    # (close/trail/protect) is unaffected.
+    primary = settings.demo_execution_instrument.upper()
+    if instrument != primary:
+        return {"available": False, "instrument": instrument, "primary_instrument": primary,
+                "reason": (f"Paused by the one-pair rule: new bot orders run on {primary} only "
+                           "until the forward test has real statistics. You can still manage "
+                           "open positions on any pair below.")}
 
     briefing_result = await _briefing_signal(instrument)
     if not briefing_result or briefing_result.get("decision") != "SIGNAL_READY":
@@ -731,13 +741,14 @@ async def demo_trade_positions() -> dict:
                 contracts[sym] = {}
     account = await _bridge_get("/account")
     balance = float(account.get("balance") or 0)
-    risk_budget = balance * (float(settings.demo_execution_risk_pct) / 100.0)
+    risk_budget = balance * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
 
     groups: dict[tuple[str, str], dict] = {}
     for p in positions:
         p["has_stop_loss"] = bool(p.get("stop_loss"))
         p["has_take_profit"] = bool(p.get("take_profit"))
         p["naked"] = not p["has_stop_loss"] or not p["has_take_profit"]
+        p["source"] = "bot" if str(p.get("comment") or "").upper().startswith("TEMBO") else "manual"
         contract = contracts.get(p.get("symbol", ""), {})
         tick_size = float(contract.get("tick_size") or contract.get("point") or 0)
         tick_value = float(contract.get("tick_value") or 0)
@@ -766,7 +777,7 @@ async def demo_trade_positions() -> dict:
         "floating_profit": round(sum(float(p.get("profit") or 0) for p in positions), 2),
         "balance": balance,
         "risk_budget_usd": round(risk_budget, 2),
-        "risk_pct_rule": float(settings.demo_execution_risk_pct),
+        "risk_pct_rule": float(settings.demo_execution_max_total_risk_pct),
         "risk_by_group": sorted(risk_by_group, key=lambda g: -g["risk_usd"]),
     }
 

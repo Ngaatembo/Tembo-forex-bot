@@ -17,6 +17,8 @@ interface Mt5Position {
   profit: number;
   naked?: boolean;
   risk_usd?: number | null;
+  source?: string;
+  comment?: string;
 }
 
 interface RiskGroup {
@@ -219,11 +221,11 @@ export default function OpenPositionsCard({
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-bad" />
           <span>
             <span className="font-semibold text-fg">
-              0.5% rule breach: {g.type} {g.symbol} risks {money(g.risk_usd)} ({g.risk_pct}%) if its stops all
+              Risk-cap breach: {g.type} {g.symbol} risks {money(g.risk_usd)} ({g.risk_pct}%) if its stops all
               hit — cap is {money(data?.risk_budget_usd)}.
             </span>{' '}
             Same-direction tickets are one trade: if all stops hit together, this is the loss. Close the excess
-            above to get back under your 0.5% rule (boost ×N orders sit above it by design, up to the 5% hard cap).
+            above to get back under your 1% discipline cap.
           </span>
         </div>
       ))}
@@ -239,6 +241,7 @@ export default function OpenPositionsCard({
             <div key={p.ticket} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-app/40 px-3 py-2 text-xs">
               <span className="num text-faint">#{p.ticket}</span>
               <Pill tone={p.type === 'BUY' ? 'good' : 'bad'}>{p.type}</Pill>
+              <Pill tone={p.source === 'manual' ? 'warn' : 'good'}>{p.source === 'manual' ? 'Manual' : 'Bot'}</Pill>
               <span className="num font-medium text-fg">{p.volume} {p.symbol}</span>
               <span className="num text-muted">
                 {humanize(p.symbol)} @{p.price_open} → {p.price_current}
