@@ -36,7 +36,9 @@ build/
 # if useful, but the raw CSVs themselves stay out of git.
 research/data/post_2022/*.csv
 .env.selfhost
-tools/
+# tools/ holds the cloudflared.exe binary (55 MB); track only the scripts.
+tools/*
+!tools/tembo-watchdog.ps1
 tunnel-url.txt
 tunnel-out.log
 tunnel-err.log

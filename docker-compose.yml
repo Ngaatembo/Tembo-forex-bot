@@ -32,13 +32,20 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      # API stays on this PC only; the nginx front door (and the public
+      # tunnel) is the single way in, behind the family password gate.
+      - "127.0.0.1:8000:8000"
     restart: unless-stopped
 
   frontend:
     build: ./frontend-vite
     depends_on:
       - backend
+    environment:
+      # Family password gate (set in .env.selfhost, gitignored). The
+      # container refuses to start if either value is missing.
+      TEMBO_FAMILY_USER: ${TEMBO_FAMILY_USER:?set in .env.selfhost}
+      TEMBO_FAMILY_PASSWORD: ${TEMBO_FAMILY_PASSWORD:?set in .env.selfhost}
     ports:
       - "8080:80"
     restart: unless-stopped

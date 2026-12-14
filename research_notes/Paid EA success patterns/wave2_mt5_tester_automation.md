@@ -194,3 +194,43 @@ Python sketch (stdlib only, no pandas needed for the summary; pandas optional fo
 - No official source found for a `.hst` tester-report output from the ini `Report=` key (official semantics produce `.htm`/`.xml`/`.forward.htm` only); `.hst` appears to be a bar-history format, not a tester report — treat any `.hst` expectation as unverified — [MetaTrader 5 Help: Platform Start, [Tester], Report](https://www.metatrader5.com/en/terminal/help/start_advanced/start)
 - Whether XLSX tester reports can be produced unattended via ini (vs GUI-only save) is unverified in official docs; Tembo should plan on `.htm` (single) + `.xml` (optimization) only — [MQL5 Articles 5436](https://www.mql5.com/en/articles/5436)
 - Exact journal wording on build 6411 (absent/discarded summary lines) is unverified locally; first Tembo smoke run must capture and pin the actual strings before the parser regexes are frozen — [MQL5 Articles 24562](https://www.mql5.com/en/articles/24562)
+
+
+## Verified end-to-end on this machine (2026-12-14)
+
+A real-tick Strategy Tester smoke test was run and passed. Exact recipe:
+
+1. Close every `terminal64.exe` (Windows hands `/config:` to a running
+   instance and silently ignores it otherwise).
+2. Pre-create the report directory in the data folder:
+   `%APPDATA%\MetaQuotes\Terminal\D0E8209F77C8CF37AD8BF550E51FF075\reports`.
+3. Write the ini as UTF-16LE (Python `encoding="utf-16"`), `[Tester]` body:
+
+   ```ini
+   [Tester]
+   Expert=Examples\Moving Average\Moving Average
+   Symbol=EURUSD
+   Period=H1
+   Model=4
+   FromDate=2026.12.01
+   ToDate=2026.12.12
+   Deposit=10000
+   Currency=USD
+   Leverage=1:100
+   Optimization=0
+   Report=reports\wave4_smoke.htm
+   ReplaceReport=1
+   ShutdownTerminal=1
+   Visual=0
+   ```
+
+4. Run `"C:\Program Files\MetaTrader 5\terminal64.exe" /config:<ini>` and
+   wait for exit. Observed: exit code 0 after 47 s.
+5. Verify success from artifacts, **not** the exit code:
+   - fresh `reports\wave4_smoke.htm` mtime;
+   - report text: `Results History Quality: 100% real ticks`, `Bars: 216`,
+     `Ticks: 2048211`, `Total Trades: 11`;
+   - terminal log: `last test passed with result "successfully finished"`.
+
+`Model=4` needs a `bases\<server>\ticks\<symbol>\<yyyymm>.tkc` file. Both
+`EURUSD\202612.tkc` and `USDJPY\202612.tkc` were present locally.
