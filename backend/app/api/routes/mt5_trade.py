@@ -459,13 +459,15 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
     if loss_per_lot <= 0:
         return {"available": False, "instrument": instrument, "reason": "Cannot compute loss per lot from MT5 tick facts."}
 
-    # THE 0.5% RULE (owner rule, 2026-12-14): a stop-loss may never risk more
-    # than demo_execution_risk_pct of the account. That applies per IDEA
-    # (symbol + direction), not per ticket — 54 same-direction tickets are
-    # one trade. So the new batch's total risk plus the risk already open in
-    # this direction must stay within the budget; `quantity` splits the
-    # budget across tickets, it does not multiply it.
-    risk_budget_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    # MULTIPLIER MODE (owner request, 2026-12-14): each order is sized to
+    # risk demo_execution_risk_pct (0.5%) at its stop, and `quantity`
+    # multiplies exposure for more profit — and proportionally more loss.
+    # Hard bound: existing same-direction risk + this batch may never exceed
+    # demo_execution_max_total_risk_pct (5%) of the balance. Quantity is
+    # capped down to what the bound allows; the card shows the exact total
+    # risk before the PIN press.
+    per_order_risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    risk_budget_usd = balance * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
     same_dir = [p for p in positions.get("positions", [])
                 if p.get("symbol") == contract["symbol"] and p.get("type") == direction]
     existing_risk_usd = 0.0
@@ -476,18 +478,25 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
     available_risk_usd = risk_budget_usd - existing_risk_usd
     if available_risk_usd <= 0:
         return {"available": False, "instrument": instrument,
-                "reason": (f"0.5% rule: {direction} {instrument} already risks "
-                           f"${existing_risk_usd:,.2f} at its stops. Close or let it finish before adding more.")}
-    total_lots = _round_step(available_risk_usd / loss_per_lot, float(contract["volume_step"]))
-    total_lots = min(total_lots, float(settings.demo_execution_max_lots) * quantity,
-                     float(contract["volume_max"]))
-    lots = _round_step(total_lots / quantity, float(contract["volume_step"]))
-    lots = min(lots, float(settings.demo_execution_max_lots))
+                "reason": (f"Total-risk cap reached: {direction} {instrument} already risks "
+                           f"${existing_risk_usd:,.2f} at its stops (cap ${risk_budget_usd:,.2f}). "
+                           "Close some exposure before adding more.")}
+
+    lots = _round_step(per_order_risk_usd / loss_per_lot, float(contract["volume_step"]))
+    lots = min(lots, float(settings.demo_execution_max_lots), float(contract["volume_max"]))
     if lots < float(contract["volume_min"]):
         return {"available": False, "instrument": instrument,
-                "reason": (f"0.5% rule leaves only ${available_risk_usd:,.2f} of risk for this signal, "
-                           f"which sizes below the {contract['volume_min']} lot minimum per order. "
-                           "Use fewer orders, or close some same-direction exposure first.")}
+                "reason": (f"Stop is too wide for this balance: {lots:.2f} lots is below the "
+                           f"{contract['volume_min']} lot minimum.")}
+
+    per_order_risk = lots * loss_per_lot
+    max_qty_by_budget = int(available_risk_usd // per_order_risk) if per_order_risk > 0 else 0
+    if max_qty_by_budget < 1:
+        return {"available": False, "instrument": instrument,
+                "reason": (f"Only ${available_risk_usd:,.2f} of risk headroom remains under the "
+                           f"{float(settings.demo_execution_max_total_risk_pct)}% cap — not enough for one order.")}
+    if quantity > max_qty_by_budget:
+        quantity = max_qty_by_budget
 
     strategy_name = briefing_result.get("strategy") or "bot_briefing"
     payload = {

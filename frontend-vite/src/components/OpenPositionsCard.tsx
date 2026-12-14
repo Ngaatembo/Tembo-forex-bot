@@ -167,8 +167,8 @@ export default function OpenPositionsCard() {
               0.5% rule breach: {g.type} {g.symbol} risks {money(g.risk_usd)} ({g.risk_pct}%) if its stops all
               hit — cap is {money(data?.risk_budget_usd)}.
             </span>{' '}
-            Same-direction tickets are one trade. Close the excess above, or Tembo will refuse new orders in
-            that direction until the risk is back under the cap.
+            Same-direction tickets are one trade: if all stops hit together, this is the loss. Close the excess
+            above to get back under your 0.5% rule (boost ×N orders sit above it by design, up to the 5% hard cap).
           </span>
         </div>
       ))}

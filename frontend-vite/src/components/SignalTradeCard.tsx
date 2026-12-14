@@ -166,7 +166,7 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-muted">Orders under this signal:</span>
-            {[1, 2, 3, 4, 5].map((n) => (
+            {[1, 2, 3, 5, 10].map((n) => (
               <button
                 key={n}
                 onClick={() => setQty(n)}
@@ -179,10 +179,11 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
             ))}
             <span className="text-xs text-muted">
               = {proposal.total_volume} lots total · risk {money(proposal.total_risk_usd)} ({proposal.total_risk_pct}% if
-              all stopped). The {proposal.risk_pct}% is the cap for this whole signal — quantity splits it across
-              tickets, it never multiplies it.
+              all stopped). Each order risks {proposal.risk_pct}% — ×{proposal.quantity ?? qty} multiplies profit
+              <span className="text-fg"> and loss</span> by the same factor. Hard cap {money(proposal.risk_budget_usd)}{' '}
+              (5%) per direction, counting what you already hold.
               {(proposal.existing_risk_usd ?? 0) > 0 &&
-                ` Already open in this direction: ${money(proposal.existing_risk_usd)} at risk, counted inside the ${money(proposal.risk_budget_usd)} cap.`}
+                ` Already open in this direction: ${money(proposal.existing_risk_usd)} at risk, counted inside the cap.`}
             </span>
           </div>
           {proposal.strategy?.evidence_note && (
