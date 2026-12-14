@@ -4,6 +4,7 @@ import { apiGet, apiPost } from '../lib/api';
 import type { ApiError } from '../lib/api';
 import { INSTRUMENTS, humanize, money, price } from '../lib/format';
 import { Card, Empty, ErrorBlock, KV, PageHeader, Pill, Segmented } from '../components/ui';
+import DemoTradeCard from '../components/DemoTradeCard';
 import type { Tone } from '../lib/format';
 
 interface Donchian {
@@ -127,8 +128,9 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
         }
       >
         Everything Tembo knows, in one controlled view: live market analysis, strategy states,
-        the gated decision, and risk sizing from your real MT5 equity. Tembo never sends orders —
-        when it says SIGNAL_READY, <span className="font-medium text-fg">you</span> confirm in MT5.
+        the gated decision, and risk sizing from your real MT5 equity. Tembo only sends an order
+        to your <span className="font-medium text-fg">demo</span> account when you press Confirm;
+        real money stays switched off.
       </PageHeader>
 
       <Segmented options={INSTRUMENTS} value={instrument} onChange={(v) => setInstrument(v)} />
@@ -154,6 +156,8 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
               </p>
             )}
           </section>
+
+          <DemoTradeCard />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <Card title="Market analysis (H1)" subtitle="Completed candles only">

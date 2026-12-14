@@ -7,10 +7,12 @@ exists in this first phase.
 """
 
 import os
+import subprocess
 from contextlib import asynccontextmanager
 
 import MetaTrader5 as mt5
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from pydantic import BaseModel
 
 
 BRIDGE_TOKEN = os.environ.get("MT5_BRIDGE_TOKEN")
@@ -39,11 +41,32 @@ _CONNECTED = False
 _CONNECT_ERROR: str | None = None
 
 
+def _terminal_running() -> bool:
+    """True if terminal64.exe is up.
+
+    mt5.initialize() can block for a long time (it may try to launch the
+    terminal) when MT5 is closed, which would stall the whole bridge at
+    startup. Checking the process first keeps the bridge responsive and lets
+    the health endpoint report an honest 'terminal not running' instead.
+    """
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq terminal64.exe", "/NH"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout.lower()
+        return "terminal64.exe" in out
+    except Exception:
+        return True  # unknown: let initialize decide
+
+
 def connect_terminal() -> None:
     """Connect if the terminal is installed/logged in; otherwise stay up in
     degraded mode so Tembo can honestly report 'MT5 not connected' instead
     of the whole bridge being down."""
     global _CONNECTED, _CONNECT_ERROR
+    if not _terminal_running():
+        _CONNECTED, _CONNECT_ERROR = False, "MetaTrader 5 terminal is not running."
+        return
     kwargs = {}
     if MT5_LOGIN:
         kwargs["login"] = int(MT5_LOGIN)
@@ -53,7 +76,12 @@ def connect_terminal() -> None:
         kwargs["server"] = MT5_SERVER
 
     try:
-        initialized = mt5.initialize(MT5_PATH, **kwargs) if MT5_PATH else mt5.initialize(**kwargs)
+        # Short timeout: if the terminal is closed, fail fast (and retry on the
+        # next call) instead of blocking the whole bridge during startup.
+        if MT5_PATH:
+            initialized = mt5.initialize(MT5_PATH, timeout=5000, **kwargs)
+        else:
+            initialized = mt5.initialize(timeout=5000, **kwargs)
     except Exception as exc:  # terminal binary missing entirely
         _CONNECTED, _CONNECT_ERROR = False, f"MT5 terminal unavailable: {exc}"
         return
@@ -64,6 +92,11 @@ def connect_terminal() -> None:
 
 
 def require_connected() -> None:
+    # MT5 may be opened/logged in after the bridge started, or restarted by the
+    # user. Retry on demand so the bridge heals instead of staying degraded
+    # until it is restarted by hand.
+    if not _CONNECTED:
+        connect_terminal()
     if not _CONNECTED:
         raise HTTPException(status_code=503, detail=f"MT5 not connected: {_CONNECT_ERROR}")
 
@@ -104,11 +137,17 @@ def _account_payload(account) -> dict:
 
 @app.get("/health", dependencies=[Depends(require_token)])
 def health() -> dict:
+    global _CONNECTED
+    if not _CONNECTED:
+        connect_terminal()
     if not _CONNECTED:
         return {"status": "degraded", "terminal_connected": False, "detail": _CONNECT_ERROR}
     terminal = mt5.terminal_info()
     account = mt5.account_info()
     if terminal is None or account is None:
+        # The terminal was closed or logged out under us: allow the next call to
+        # re-initialise rather than reporting stale "ok" forever.
+        _CONNECTED = False
         return {"status": "degraded", "terminal_connected": False,
                 "detail": f"MT5 information unavailable: {mt5.last_error()}"}
     return {
@@ -130,7 +169,8 @@ def account() -> dict:
 
 @app.get("/positions", dependencies=[Depends(require_token)])
 def positions() -> dict:
-    """Open positions only. Read-only: this bridge can never place/modify/close orders."""
+    """Open positions. Execution is limited to /order and /close, and both
+    refuse to touch anything unless the terminal is on a DEMO account."""
     require_connected()
     rows = mt5.positions_get() or []
     result = []
@@ -205,3 +245,210 @@ def candles(
         )
 
     return {"symbol": symbol, "timeframe": timeframe, "candles": result}
+
+
+# ---------------------------------------------------------------------------
+# DEMO-ONLY execution
+#
+# Every order path below refuses to run unless the logged-in terminal reports
+# trade_mode == DEMO. That check is repeated immediately before order_send, on
+# the live account object, so unplugging the terminal and logging into a real
+# account cannot slip an order through on a stale assumption.
+# ---------------------------------------------------------------------------
+
+ALLOWED_SYMBOLS = {
+    s.strip().upper() for s in os.environ.get("MT5_ALLOWED_SYMBOLS", "USDJPY").split(",") if s.strip()
+}
+MAX_VOLUME = float(os.environ.get("MT5_MAX_VOLUME", "0.05"))
+MAGIC = 20261214
+
+
+class OrderRequest(BaseModel):
+    symbol: str
+    direction: str
+    volume: float
+    stop_loss: float | None = None
+    take_profit: float | None = None
+    comment: str = "TEMBO"
+
+
+class CloseRequest(BaseModel):
+    ticket: int | None = None
+    symbol: str | None = None
+
+
+def _require_demo_account():
+    require_connected()
+    info = mt5.account_info()
+    if info is None:
+        raise HTTPException(status_code=503, detail=f"MT5 account unavailable: {mt5.last_error()}")
+    if int(info.trade_mode) != 0:  # ACCOUNT_TRADE_MODE_DEMO
+        raise HTTPException(
+            status_code=403,
+            detail="Refusing to trade: the terminal is not on a DEMO account.",
+        )
+    return info
+
+
+@app.get("/symbol", dependencies=[Depends(require_token)])
+def symbol_contract(symbol: str = Query(..., min_length=1)) -> dict:
+    """Contract facts needed to size a position in lots (tick value, step...)."""
+    require_connected()
+    if not mt5.symbol_select(symbol, True):
+        raise HTTPException(status_code=404, detail=f"MT5 symbol unavailable: {symbol}")
+    info = mt5.symbol_info(symbol)
+    if info is None:
+        raise HTTPException(status_code=503, detail=f"MT5 symbol info unavailable: {mt5.last_error()}")
+    return {
+        "symbol": info.name,
+        "digits": int(info.digits),
+        "point": float(info.point),
+        "tick_size": float(info.trade_tick_size),
+        "tick_value": float(info.trade_tick_value),
+        "contract_size": float(info.trade_contract_size),
+        "volume_min": float(info.volume_min),
+        "volume_max": float(info.volume_max),
+        "volume_step": float(info.volume_step),
+        "spread": int(info.spread),
+    }
+
+
+def _order_send_with_filling(request: dict):
+    """order_send, retrying the other filling modes MT5 brokers disagree on."""
+    result = None
+    for filling in (mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_RETURN):
+        request["type_filling"] = filling
+        result = mt5.order_send(request)
+        if result is None:
+            continue
+        if result.retcode != mt5.TRADE_RETCODE_INVALID_FILL:
+            return result
+    return result
+
+
+@app.post("/order", dependencies=[Depends(require_token)])
+def place_order(body: OrderRequest) -> dict:
+    info = _require_demo_account()
+
+    symbol = body.symbol.strip().upper()
+    direction = body.direction.strip().upper()
+    if symbol not in ALLOWED_SYMBOLS:
+        raise HTTPException(status_code=403, detail=f"{symbol} is not in MT5_ALLOWED_SYMBOLS.")
+    if direction not in {"BUY", "SELL"}:
+        raise HTTPException(status_code=400, detail="direction must be BUY or SELL.")
+    volume = round(float(body.volume), 2)
+    if not (0 < volume <= MAX_VOLUME):
+        raise HTTPException(status_code=400, detail=f"volume must be between 0 and {MAX_VOLUME} lots.")
+
+    # Idempotency: one position per symbol, and a repeated click must not
+    # stack a second position on top of the first.
+    for p in mt5.positions_get() or []:
+        if p.symbol == symbol:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A position on {symbol} is already open (ticket {int(p.ticket)}).",
+            )
+
+    if not mt5.symbol_select(symbol, True):
+        raise HTTPException(status_code=404, detail=f"MT5 symbol unavailable: {symbol}")
+    tick = mt5.symbol_info_tick(symbol)
+    if tick is None:
+        raise HTTPException(status_code=503, detail=f"No tick for {symbol}: {mt5.last_error()}")
+
+    sl = float(body.stop_loss) if body.stop_loss is not None else 0.0
+    tp = float(body.take_profit) if body.take_profit is not None else 0.0
+    ask, bid = float(tick.ask), float(tick.bid)
+    if direction == "BUY":
+        if not (sl and sl < ask):
+            raise HTTPException(status_code=400, detail="BUY requires stop_loss below the ask.")
+        if tp and tp <= ask:
+            raise HTTPException(status_code=400, detail="BUY take_profit must be above the ask.")
+        order_type, price = mt5.ORDER_TYPE_BUY, ask
+    else:
+        if not (sl and sl > bid):
+            raise HTTPException(status_code=400, detail="SELL requires stop_loss above the bid.")
+        if tp and tp >= bid:
+            raise HTTPException(status_code=400, detail="SELL take_profit must be below the bid.")
+        order_type, price = mt5.ORDER_TYPE_SELL, bid
+
+    request = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": symbol,
+        "volume": volume,
+        "type": order_type,
+        "price": price,
+        "sl": sl,
+        "tp": tp,
+        "deviation": 20,
+        "magic": MAGIC,
+        "comment": (body.comment or "TEMBO")[:31],
+        "type_time": mt5.ORDER_TIME_GTC,
+    }
+    result = _order_send_with_filling(request)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"order_send returned nothing: {mt5.last_error()}")
+
+    return {
+        "retcode": int(result.retcode),
+        "success": int(result.retcode) in {mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_PLACED},
+        "comment": result.comment,
+        "order": int(result.order) if result.order else None,
+        "deal": int(result.deal) if result.deal else None,
+        "requested_price": price,
+        "price": float(result.price) if result.price else price,
+        "volume": float(result.volume) if result.volume else volume,
+        "account_mode": "DEMO",
+        "trade_mode_raw": int(info.trade_mode),
+        "symbol": symbol,
+        "direction": direction,
+        "stop_loss": sl,
+        "take_profit": tp,
+    }
+
+
+@app.post("/close", dependencies=[Depends(require_token)])
+def close_position(body: CloseRequest) -> dict:
+    _require_demo_account()
+
+    rows = list(mt5.positions_get() or [])
+    if body.ticket is not None:
+        rows = [p for p in rows if int(p.ticket) == int(body.ticket)]
+    elif body.symbol:
+        symbol = body.symbol.strip().upper()
+        if symbol not in ALLOWED_SYMBOLS:
+            raise HTTPException(status_code=403, detail=f"{symbol} is not in MT5_ALLOWED_SYMBOLS.")
+        rows = [p for p in rows if p.symbol == symbol]
+    else:
+        raise HTTPException(status_code=400, detail="Provide a ticket or a symbol.")
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="No matching open position.")
+
+    position = rows[0]
+    tick = mt5.symbol_info_tick(position.symbol)
+    if tick is None:
+        raise HTTPException(status_code=503, detail=f"No tick for {position.symbol}.")
+
+    closing_buy = int(position.type) == 1  # closing a SELL is a BUY
+    request = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": position.symbol,
+        "volume": float(position.volume),
+        "type": mt5.ORDER_TYPE_BUY if closing_buy else mt5.ORDER_TYPE_SELL,
+        "position": int(position.ticket),
+        "price": float(tick.ask) if closing_buy else float(tick.bid),
+        "deviation": 20,
+        "magic": MAGIC,
+        "comment": "TEMBO close",
+        "type_time": mt5.ORDER_TIME_GTC,
+    }
+    result = _order_send_with_filling(request)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"order_send returned nothing: {mt5.last_error()}")
+    return {
+        "retcode": int(result.retcode),
+        "success": int(result.retcode) in {mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_PLACED},
+        "comment": result.comment,
+        "ticket": int(position.ticket),
+        "symbol": position.symbol,
+    }

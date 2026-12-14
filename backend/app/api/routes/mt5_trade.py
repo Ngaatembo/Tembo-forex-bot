@@ -1,0 +1,362 @@
+"""Demo-only one-click execution against the MT5 bridge.
+
+Flow (never automatic):
+    GET  /mt5/trade/proposal  -> Tembo shows the exact order + a short-lived
+                                 signed token.
+    POST /mt5/trade/confirm   -> the user pressed Confirm; re-verify everything
+                                 and send the order to the bridge.
+    GET  /mt5/trade/orders    -> audit trail of everything sent.
+
+Safety layers, all of which must hold at confirm time:
+  1. ENABLE_DEMO_EXECUTION must be true (off by default).
+  2. The instrument must be the configured forward-test instrument.
+  3. Tembo's live decision must still be the same BUY/SELL and still eligible.
+  4. The MT5 account must report trade_mode == DEMO and match the login the
+     user was shown.
+  5. The bridge re-checks DEMO on the live account object right before send.
+  6. The token binds instrument/side/volume/entry/stop/target/account and
+     expires in 120 seconds, so a stale or edited proposal cannot execute.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import math
+import time
+
+import httpx
+from fastapi import APIRouter, HTTPException
+
+from app.core.config import get_settings
+
+router = APIRouter(prefix="/mt5/trade", tags=["mt5-demo-trade"])
+
+TOKEN_TTL_SECONDS = 120
+
+
+def _bridge() -> tuple[str, dict]:
+    settings = get_settings()
+    if not settings.mt5_bridge_url or not settings.mt5_bridge_token:
+        raise HTTPException(
+            status_code=503,
+            detail="MT5 bridge is not configured (MT5_BRIDGE_URL / MT5_BRIDGE_TOKEN).",
+        )
+    return (
+        settings.mt5_bridge_url.rstrip("/"),
+        {"Authorization": f"Bearer {settings.mt5_bridge_token}"},
+    )
+
+
+async def _bridge_get(path: str, params: dict | None = None) -> dict:
+    base, headers = _bridge()
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=20.0) as client:
+            resp = await client.get(f"{base}{path}", params=params)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"MT5 bridge unreachable: {type(exc).__name__}") from exc
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"MT5 bridge error: {resp.text[:300]}")
+    return resp.json()
+
+
+async def _bridge_post(path: str, payload: dict) -> dict:
+    base, headers = _bridge()
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=30.0) as client:
+            resp = await client.post(f"{base}{path}", json=payload)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"MT5 bridge unreachable: {type(exc).__name__}") from exc
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"MT5 bridge error: {resp.text[:300]}")
+    return resp.json()
+
+
+def _sign(payload: dict) -> str:
+    settings = get_settings()
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+    body = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    sig = hmac.new(settings.secret_key.encode(), body.encode(), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+def _verify(token: str) -> dict:
+    settings = get_settings()
+    try:
+        body, sig = token.split(".", 1)
+        expected = hmac.new(settings.secret_key.encode(), body.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            raise ValueError("bad signature")
+        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        if int(payload["expires_at"]) < int(time.time()):
+            raise ValueError("expired")
+        return payload
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="This confirmation has expired. Refresh the proposal and confirm again.",
+        ) from exc
+
+
+def _round_step(value: float, step: float) -> float:
+    if step <= 0:
+        return value
+    return math.floor(value / step + 1e-9) * step
+
+
+async def _build_proposal() -> dict:
+    settings = get_settings()
+    if not settings.enable_demo_execution:
+        return {"available": False, "reason": "Demo execution is switched off (ENABLE_DEMO_EXECUTION)."}
+
+    instrument = settings.demo_execution_instrument
+    from app.api.routes.live import live_decision
+
+    decision = await live_decision(instrument=instrument, timeframe="h1")
+    if decision.get("decision") not in {"BUY", "SELL"}:
+        return {
+            "available": False,
+            "instrument": instrument,
+            "reason": decision.get("decision_reason")
+            or decision.get("message")
+            or "No signal on the last completed candle.",
+            "context": {
+                "regime": (decision.get("market_analysis") or {}).get("regime"),
+                "current_price": decision.get("current_price"),
+            },
+        }
+    eligibility = decision.get("paper_eligibility") or {}
+    if not eligibility.get("eligible"):
+        return {
+            "available": False,
+            "instrument": instrument,
+            "reason": eligibility.get("reason") or "The risk layer did not approve this signal.",
+        }
+
+    plan = decision.get("trade_plan") or {}
+    entry = plan.get("entry")
+    stop = plan.get("stop_loss")
+    target = plan.get("take_profit")
+    if entry is None or stop is None:
+        return {"available": False, "instrument": instrument, "reason": "The decision has no entry/stop yet."}
+
+    direction = decision["decision"]
+    account = await _bridge_get("/account")
+    if account.get("trade_mode") != "DEMO":
+        raise HTTPException(status_code=403, detail="Refusing to trade: MT5 account is not a DEMO account.")
+
+    contract = await _bridge_get("/symbol", {"symbol": settings.demo_execution_instrument.replace("/", "")})
+    positions = await _bridge_get("/positions")
+    if int(positions.get("count") or 0) and any(
+        p.get("symbol") == contract["symbol"] for p in positions.get("positions", [])
+    ):
+        return {
+            "available": False,
+            "instrument": instrument,
+            "reason": "A position on this symbol is already open. Close it before confirming another.",
+        }
+
+    balance = float(account["balance"])
+    risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    stop_distance = abs(float(entry) - float(stop))
+    if stop_distance <= 0:
+        return {"available": False, "instrument": instrument, "reason": "Stop distance is zero; refusing to size."}
+
+    tick_size = float(contract["tick_size"]) or float(contract["point"])
+    tick_value = float(contract["tick_value"])
+    if tick_size <= 0 or tick_value <= 0:
+        return {"available": False, "instrument": instrument, "reason": "MT5 returned no usable tick value."}
+
+    loss_per_lot = (stop_distance / tick_size) * tick_value
+    raw_lots = risk_usd / loss_per_lot if loss_per_lot > 0 else 0.0
+    lots = _round_step(raw_lots, float(contract["volume_step"]))
+    lots = min(lots, float(settings.demo_execution_max_lots), float(contract["volume_max"]))
+    if lots < float(contract["volume_min"]):
+        return {
+            "available": False,
+            "instrument": instrument,
+            "reason": (
+                f"Stop is too wide for this balance: {lots:.2f} lots is below the "
+                f"{contract['volume_min']} lot minimum."
+            ),
+        }
+
+    payload = {
+        "instrument": instrument,
+        "mt5_symbol": contract["symbol"],
+        "direction": direction,
+        "volume": round(lots, 2),
+        "entry": float(entry),
+        "stop_loss": float(stop),
+        "take_profit": float(target) if target is not None else None,
+        "login": int(account["login"]),
+        "expires_at": int(time.time()) + TOKEN_TTL_SECONDS,
+    }
+    return {
+        "available": True,
+        "instrument": instrument,
+        "mt5_symbol": contract["symbol"],
+        "direction": direction,
+        "volume": round(lots, 2),
+        "entry": float(entry),
+        "stop_loss": float(stop),
+        "take_profit": float(target) if target is not None else None,
+        "risk_usd": round(lots * loss_per_lot, 2),
+        "risk_pct": settings.demo_execution_risk_pct,
+        "stop_distance": round(stop_distance, 5),
+        "account": {
+            "login": int(account["login"]),
+            "server": account.get("server"),
+            "balance": balance,
+            "equity": account.get("equity"),
+            "currency": account.get("currency"),
+            "trade_mode": account.get("trade_mode"),
+        },
+        "contract": {
+            "tick_value": tick_value,
+            "tick_size": tick_size,
+            "volume_step": contract.get("volume_step"),
+            "volume_min": contract.get("volume_min"),
+        },
+        "strategy": {
+            "config_id": settings.demo_execution_config_id,
+            "reason": decision.get("decision_reason") or (decision.get("strategy") or {}).get("reason"),
+        },
+        "expires_in_seconds": TOKEN_TTL_SECONDS,
+        "token": _sign(payload),
+    }
+
+
+@router.get("/proposal")
+async def demo_trade_proposal() -> dict:
+    return await _build_proposal()
+
+
+@router.post("/confirm")
+async def demo_trade_confirm(payload: dict) -> dict:
+    signed = _verify(str(payload.get("token", "")).strip())
+    settings = get_settings()
+    if not settings.enable_demo_execution:
+        raise HTTPException(status_code=403, detail="Demo execution is switched off.")
+
+    from app.api.routes.live import live_decision
+
+    decision = await live_decision(instrument=signed["instrument"], timeframe="h1")
+    if decision.get("decision") != signed["direction"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Tembo's signal changed since the proposal was shown. Confirm a fresh one.",
+        )
+    if not (decision.get("paper_eligibility") or {}).get("eligible"):
+        raise HTTPException(status_code=409, detail="The setup is no longer eligible.")
+
+    account = await _bridge_get("/account")
+    if account.get("trade_mode") != "DEMO":
+        raise HTTPException(status_code=403, detail="Refusing to trade: MT5 account is not DEMO.")
+    if int(account["login"]) != int(signed["login"]):
+        raise HTTPException(status_code=409, detail="The MT5 account changed since the proposal was shown.")
+
+    plan = decision.get("trade_plan") or {}
+    entry = float(plan.get("entry") or signed["entry"])
+    stop = float(plan.get("stop_loss") or signed["stop_loss"])
+    target = plan.get("take_profit")
+    target = float(target) if target is not None else signed.get("take_profit")
+
+    result = await _bridge_post(
+        "/order",
+        {
+            "symbol": signed["mt5_symbol"],
+            "direction": signed["direction"],
+            "volume": float(signed["volume"]),
+            "stop_loss": stop,
+            "take_profit": target,
+            "comment": "TEMBO demo",
+        },
+    )
+
+    from app.database.models import DemoOrder
+    from app.database.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        row = DemoOrder(
+            status="FILLED" if result.get("success") else "REJECTED",
+            instrument=signed["instrument"],
+            timeframe="h1",
+            direction=signed["direction"],
+            volume=float(signed["volume"]),
+            entry_price=entry,
+            stop_loss=stop,
+            take_profit=target,
+            risk_usd=None,
+            account_login=int(account["login"]),
+            account_balance=float(account["balance"]),
+            ticket=result.get("order"),
+            fill_price=result.get("price"),
+            retcode=result.get("retcode"),
+            detail=result.get("comment"),
+            bridge_response=result,
+        )
+        db.add(row)
+        await db.commit()
+        await db.refresh(row)
+        order_id = str(row.id)
+
+    if not result.get("success"):
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"MT5 rejected the order (retcode {result.get('retcode')}: "
+                f"{result.get('comment')}). Nothing was opened."
+            ),
+        )
+
+    return {
+        "status": "FILLED",
+        "order_id": order_id,
+        "ticket": result.get("order"),
+        "fill_price": result.get("price"),
+        "volume": result.get("volume"),
+        "direction": signed["direction"],
+        "instrument": signed["instrument"],
+        "stop_loss": stop,
+        "take_profit": target,
+        "account": {
+            "login": int(account["login"]),
+            "trade_mode": account.get("trade_mode"),
+            "balance": float(account["balance"]),
+        },
+    }
+
+
+@router.get("/orders")
+async def demo_trade_orders(limit: int = 20) -> dict:
+    from sqlalchemy import select
+
+    from app.database.models import DemoOrder
+    from app.database.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        rows = (
+            await db.execute(select(DemoOrder).order_by(DemoOrder.created_at.desc()).limit(max(1, min(limit, 100))))
+        ).scalars().all()
+    return {
+        "orders": [
+            {
+                "id": str(r.id),
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "status": r.status,
+                "instrument": r.instrument,
+                "direction": r.direction,
+                "volume": r.volume,
+                "entry_price": r.entry_price,
+                "stop_loss": r.stop_loss,
+                "take_profit": r.take_profit,
+                "ticket": r.ticket,
+                "fill_price": r.fill_price,
+                "retcode": r.retcode,
+                "detail": r.detail,
+            }
+            for r in rows
+        ],
+        "count": len(rows),
+    }

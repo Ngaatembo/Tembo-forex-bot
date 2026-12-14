@@ -14,6 +14,14 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep 4
 }
 & .\start-tunnel.ps1
+# MT5 terminal first: the bridge can only mirror a running, logged-in terminal.
+$mt5 = "C:\Program Files\MetaTrader 5\terminal64.exe"
+if ((Test-Path $mt5) -and -not (Get-Process terminal64 -ErrorAction SilentlyContinue)) {
+    Start-Process -FilePath $mt5 -WorkingDirectory "C:\Program Files\MetaTrader 5"
+    $mt5deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $mt5deadline -and -not (Get-Process terminal64 -ErrorAction SilentlyContinue)) { Start-Sleep 2 }
+    Start-Sleep 12
+}
 # MT5 bridge (read-only, beside the MT5 terminal) — best-effort, never blocks Tembo.
 if (Test-Path "bridge\.venv\Scripts\python.exe") {
     Start-Process powershell -ArgumentList "-ExecutionPolicy","Bypass","-File","bridge\start-mt5-bridge.ps1" `

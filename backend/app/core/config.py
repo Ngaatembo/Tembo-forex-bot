@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     enable_live_execution: bool = False
     enable_historical_bootstrap: bool = False
 
+    # Demo-only execution: the user clicks Confirm on a proposed MT5 order.
+    # This never enables real-money trading; the bridge additionally refuses
+    # any terminal whose account is not DEMO. Opt-in, off by default.
+    enable_demo_execution: bool = False
+    demo_execution_instrument: str = "USD/JPY"
+    demo_execution_config_id: str = "vsc_exp4_usdjpy_h1_breakout_55"
+    demo_execution_risk_pct: float = 0.5
+    demo_execution_max_lots: float = 0.05
     enable_paper_runtime: bool = False
     paper_runtime_interval_seconds: int = 900
 

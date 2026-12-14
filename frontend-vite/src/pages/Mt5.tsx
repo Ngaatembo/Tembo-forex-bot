@@ -106,7 +106,7 @@ export default function Mt5() {
               ) : (
                 <Pill tone="good">{humanize(a?.trade_mode ?? 'DEMO')} account</Pill>
               )}
-              <Pill tone="info">Read-only · no order execution</Pill>
+              <Pill tone="info">Demo execution: you confirm each order</Pill>
             </div>
             {a && (
               <div className="mt-4 grid grid-cols-2 gap-5 sm:grid-cols-4">
@@ -179,10 +179,10 @@ export default function Mt5() {
           </Card>
           <Card title="How Tembo uses MT5">
             <p className="text-xs leading-relaxed text-muted">
-              Read-only mirror: account, equity and open positions stream into Tembo alongside companion
-              guidance. Orders stay where you place them — in MT5. The numbers are live from your terminal;
-              this login is a broker demo (practice money on the real platform). Connect a funded account
-              any time and the same page shows real money — still read-only, still yours to execute.
+              Account, equity and open positions stream into Tembo from your terminal. On this demo login
+              Tembo can also place an order for you — but only after you press Confirm on the Bot page, and
+              only on a DEMO account. Real-money accounts stay read-only: the page still mirrors them, but
+              orders remain yours to place in MT5.
             </p>
           </Card>
         </div>

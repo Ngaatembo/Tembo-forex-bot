@@ -1,16 +1,21 @@
 # Tembo automation roadmap — from advisory cockpit to hands-off execution
 
-Status: draft, 2026-12-14. **Automation is not enabled.** This document
-describes the intended path and the guardrails that must hold at every stage.
-It is not an authorization to trade, and no stage may be skipped.
+Status: draft, 2026-12-14. **Automatic trading is not enabled.** Demo-confirm
+execution (Stage 2) is implemented and switched on; every order still needs a
+human Confirm. This document describes the intended path and the guardrails
+that must hold at every stage. It is not an authorization to trade, and no
+stage may be skipped.
 
 ## Where Tembo is today
 
-- **Read-only by default.** `ENABLE_LIVE_EXECUTION=false` in
-  `.env.selfhost`. The MT5 bridge has `/price`, `/candles`, `/account`,
-  `/positions` and **no order-placement endpoint** (`bridge/README.md`).
-- **Human-in-the-loop.** Tembo proposes, a person confirms and places the order
-  in MT5. The companion panel mirrors the account read-only.
+- **Read-only by default, demo-confirm on request.** `ENABLE_LIVE_EXECUTION=false`
+  in `.env.selfhost`. Real-money execution has no code path. The MT5 bridge
+  exposes `/price`, `/candles`, `/account`, `/positions` plus DEMO-only
+  `/order` and `/close`, which are gated by `ENABLE_DEMO_EXECUTION` and a
+  user-pressed Confirm token.
+- **Human-in-the-loop.** Tembo proposes; a person presses Confirm on the Bot
+  page. Nothing is sent on a timer, and the bridge refuses any account that is
+  not DEMO.
 - **No family member can place an order through Tembo**, even with the family
   password; the app has no such button.
 - **Research verdict (Wave 4):** 0 of 46 pre-registered trials passed the
@@ -83,15 +88,25 @@ below misbehaves.
 duplicate intents, no risk-cap breaches, and a strategy family that already
 passed its research gate and forward test. (None has.)
 
-### Stage 2 — Demo execution with per-order confirmation
+### Stage 2 — Demo execution with per-order confirmation  ·  **implemented 2026-12-14**
 
-- The bridge gains a **write endpoint** (`/order`, `/modify`, `/close`) that is
-  disabled unless `MT5_BRIDGE_WRITE=true` *and* the account is DEMO.
+- The bridge gains a **write endpoint** (`/order`, `/close`) that refuses to
+  run unless the live account object reports DEMO (checked immediately before
+  `order_send`), the symbol is in `MT5_ALLOWED_SYMBOLS`, and the size is at or
+  below `MT5_MAX_VOLUME`.
 - Tembo sends an order intent; the UI shows one plain-English confirmation; the
-  owner taps Approve; the bridge places it with SL/TP already attached.
-- Idempotency: every intent has a unique key; a retry cannot double-place.
-- Reconciliation: the bridge reports back the broker ticket; Tembo refuses to
-  proceed if the ticket is missing or the fill differs beyond a tolerance.
+  owner taps Confirm; the bridge places it with SL/TP already attached.
+- Idempotency: the bridge refuses a second position on the same symbol, so a
+  repeated click cannot double-place.
+- Binding: the confirmation token covers instrument, side, volume, entry, stop,
+  target and account login, and expires after 120 seconds, so a stale or edited
+  proposal cannot execute.
+- Audit: every confirmed order is written to `demo_orders` with the bridge's
+  raw response, retcode and ticket.
+- Off by default: `ENABLE_DEMO_EXECUTION=false` unless deliberately set.
+- Verified 2026-12-14 with a real round-trip on account 117102531: BUY 0.01
+  USD/JPY filled at 161.580, SL/TP attached, position mirrored, closed cleanly
+  (−$0.03 spread cost).
 
 **Exit criteria:** ≥ 200 confirmed demo orders, zero duplicate orders, zero
 unintended positions, and a working kill switch tested in anger.

@@ -24,6 +24,8 @@ def _configured() -> tuple[str, dict] | None:
 
 @router.get("/status")
 async def mt5_status() -> dict:
+    settings = get_settings()
+    demo_exec = bool(settings.enable_demo_execution)
     cfg = _configured()
     if cfg is None:
         return {
@@ -55,14 +57,22 @@ async def mt5_status() -> dict:
         "detail": health.get("detail"),
         "terminal_version": health.get("terminal_version"),
         "account": account,
-        "read_only": True,
-        "execution_enabled": False,
-        "note": "Read-only mirror of your MT5 terminal. Tembo cannot place/modify/close orders through this bridge.",
+        "read_only": not demo_exec,
+        "execution_enabled": demo_exec,
+        "execution_scope": "DEMO accounts only, one order per user confirmation",
+        "note": (
+            "Demo-confirm execution is on: Tembo can send one order at a time to this DEMO "
+            "account, only after you press Confirm on the Bot page. Real-money accounts are "
+            "refused by the bridge."
+            if demo_exec
+            else "Read-only mirror of your MT5 terminal. Demo execution is switched off."
+        ),
     }
 
 
 @router.get("/positions")
 async def mt5_positions() -> dict:
+    demo_exec = bool(get_settings().enable_demo_execution)
     cfg = _configured()
     if cfg is None:
         return {"status": "not_configured", "positions": [], "count": 0, "read_only": True}
@@ -77,4 +87,4 @@ async def mt5_positions() -> dict:
     except Exception as exc:
         return {"status": "unavailable", "detail": f"MT5 bridge unreachable: {type(exc).__name__}",
                 "positions": [], "count": 0, "read_only": True}
-    return {"status": "ok", "positions": body.get("positions", []), "count": body.get("count", 0), "read_only": True}
+    return {"status": "ok", "positions": body.get("positions", []), "count": body.get("count", 0), "read_only": not demo_exec}

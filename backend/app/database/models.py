@@ -339,3 +339,32 @@ class ShadowSetupState(Base):
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     open_trade: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class DemoOrder(Base):
+    """One user-confirmed DEMO order sent to the MT5 bridge.
+
+    This is the audit trail: what Tembo proposed, what the user confirmed and
+    exactly what the bridge returned. It is never used to replay a trade, and
+    it can never reach a real-money account (the bridge re-checks DEMO on the
+    live account object immediately before sending).
+    """
+    __tablename__ = "demo_orders"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, index=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="PENDING")
+    instrument: Mapped[str] = mapped_column(String, nullable=False)
+    timeframe: Mapped[str] = mapped_column(String, nullable=False, default="h1")
+    direction: Mapped[str] = mapped_column(String, nullable=False)
+    volume: Mapped[float] = mapped_column(Float, nullable=False)
+    entry_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stop_loss: Mapped[float | None] = mapped_column(Float, nullable=True)
+    take_profit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    account_login: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    account_balance: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ticket: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fill_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    retcode: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bridge_response: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

@@ -7,14 +7,23 @@ Architecture
 ------------
 Tembo Render backend -> HTTPS -> this bridge -> MetaTrader 5 terminal -> DEMO account
 
-The first version is deliberately read-only:
+Read endpoints:
 - /health (degraded payload instead of crashing when MT5 is not open)
 - /price
 - /candles
 - /account (balance/equity/margin/leverage/trade-mode DEMO|REAL badge)
 - /positions (live open positions)
+- /symbol (tick value, tick size, volume step/min/max, contract size)
 
-There is no order-placement endpoint yet.
+Demo-only write endpoints (Stage 2 — demo-confirm):
+- /order  — one market order with SL/TP attached
+- /close  — close one position by ticket or symbol
+
+Both write endpoints enforce, in this order: valid token, connected terminal,
+`account_info().trade_mode == DEMO` on the live account object, symbol in
+`MT5_ALLOWED_SYMBOLS`, volume <= `MT5_MAX_VOLUME`, and no existing position on
+the symbol. A REAL/CONTEST account is refused with HTTP 403 even if the token
+is valid. Real-money execution has no endpoint at all.
 
 Requirements
 ------------
