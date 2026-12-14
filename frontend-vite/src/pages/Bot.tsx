@@ -86,7 +86,13 @@ interface ForwardStatus {
 export default function BotBriefing({ go }: { go: (r: string) => void }) {
   const [instrument, setInstrument] = useState<string>('USD/JPY');
   const [riskPct, setRiskPct] = useState('1');
-  const [tradePin, setTradePin] = useState('');
+  // One PIN for every trade button on this page, remembered for the session
+  // (sessionStorage) so a reload or card switch never strands a press with
+  // an empty PIN box again.
+  const [tradePin, setTradePin] = useState(() => sessionStorage.getItem('tembo_trade_pin') ?? '');
+  useEffect(() => {
+    if (tradePin) sessionStorage.setItem('tembo_trade_pin', tradePin);
+  }, [tradePin]);
   const [data, setData] = useState<Briefing | null>(null);
   const [forward, setForward] = useState<ForwardStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
