@@ -6,6 +6,7 @@ import { humanize, money, price } from '../lib/format';
 import { Card, Empty, ErrorBlock, KV, PageHeader, Pill, Segmented } from '../components/ui';
 import DemoTradeCard from '../components/DemoTradeCard';
 import SignalTradeCard from '../components/SignalTradeCard';
+import OpenPositionsCard from '../components/OpenPositionsCard';
 import type { Tone } from '../lib/format';
 
 interface Donchian {
@@ -163,6 +164,8 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
           </section>
 
           <SignalTradeCard instrument={instrument} />
+
+          <OpenPositionsCard />
 
           <DemoTradeCard />
 

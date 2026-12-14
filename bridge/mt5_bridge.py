@@ -277,6 +277,12 @@ class CloseRequest(BaseModel):
     symbol: str | None = None
 
 
+class ModifyRequest(BaseModel):
+    ticket: int
+    stop_loss: float | None = None
+    take_profit: float | None = None
+
+
 def _require_demo_account():
     require_connected()
     info = mt5.account_info()
@@ -340,14 +346,10 @@ def place_order(body: OrderRequest) -> dict:
     if not (0 < volume <= MAX_VOLUME):
         raise HTTPException(status_code=400, detail=f"volume must be between 0 and {MAX_VOLUME} lots.")
 
-    # Idempotency: one position per symbol, and a repeated click must not
-    # stack a second position on top of the first.
-    for p in mt5.positions_get() or []:
-        if p.symbol == symbol:
-            raise HTTPException(
-                status_code=409,
-                detail=f"A position on {symbol} is already open (ticket {int(p.ticket)}).",
-            )
+    # NOTE: multiple positions per symbol are allowed on this hedging
+    # account. Batch discipline (how many orders one signal may place) is
+    # enforced by the backend token (quantity), not here — the bridge only
+    # guarantees DEMO account, whitelist symbol, volume cap and SL/TP.
 
     if not mt5.symbol_select(symbol, True):
         raise HTTPException(status_code=404, detail=f"MT5 symbol unavailable: {symbol}")
@@ -451,4 +453,55 @@ def close_position(body: CloseRequest) -> dict:
         "comment": result.comment,
         "ticket": int(position.ticket),
         "symbol": position.symbol,
+    }
+
+
+@app.post("/modify", dependencies=[Depends(require_token)])
+def modify_position(body: ModifyRequest) -> dict:
+    """Attach/change SL+TP on an existing position (e.g. a manual MT5 trade
+    placed without protections). DEMO-only, same guards as /order."""
+    _require_demo_account()
+    rows = [p for p in (mt5.positions_get() or []) if int(p.ticket) == int(body.ticket)]
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"No open position with ticket {body.ticket}.")
+    position = rows[0]
+    if position.symbol not in ALLOWED_SYMBOLS:
+        raise HTTPException(status_code=403, detail=f"{position.symbol} is not in MT5_ALLOWED_SYMBOLS.")
+    if body.stop_loss is None and body.take_profit is None:
+        raise HTTPException(status_code=400, detail="Provide stop_loss and/or take_profit.")
+
+    tick = mt5.symbol_info_tick(position.symbol)
+    if tick is None:
+        raise HTTPException(status_code=503, detail=f"No tick for {position.symbol}.")
+    is_buy = int(position.type) == 0
+    sl = float(body.stop_loss) if body.stop_loss is not None else float(position.sl)
+    tp = float(body.take_profit) if body.take_profit is not None else float(position.tp)
+    if is_buy:
+        if sl and sl >= float(tick.bid):
+            raise HTTPException(status_code=400, detail="BUY stop_loss must be below the current bid.")
+        if tp and tp <= float(tick.ask):
+            raise HTTPException(status_code=400, detail="BUY take_profit must be above the current ask.")
+    else:
+        if sl and sl <= float(tick.ask):
+            raise HTTPException(status_code=400, detail="SELL stop_loss must be above the current ask.")
+        if tp and tp >= float(tick.bid):
+            raise HTTPException(status_code=400, detail="SELL take_profit must be below the current bid.")
+
+    result = mt5.order_send({
+        "action": mt5.TRADE_ACTION_SLTP,
+        "position": int(position.ticket),
+        "symbol": position.symbol,
+        "sl": sl,
+        "tp": tp,
+    })
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"order_send returned nothing: {mt5.last_error()}")
+    return {
+        "retcode": int(result.retcode),
+        "success": int(result.retcode) == mt5.TRADE_RETCODE_DONE,
+        "comment": result.comment,
+        "ticket": int(position.ticket),
+        "symbol": position.symbol,
+        "stop_loss": sl,
+        "take_profit": tp,
     }

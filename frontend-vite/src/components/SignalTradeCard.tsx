@@ -16,6 +16,10 @@ interface Proposal {
   take_profit?: number | null;
   risk_usd?: number;
   risk_pct?: number;
+  quantity?: number;
+  total_volume?: number;
+  total_risk_usd?: number;
+  total_risk_pct?: number;
   expires_in_seconds?: number;
   token?: string;
   account?: { login: number; balance: number; trade_mode?: string };
@@ -33,6 +37,10 @@ interface ConfirmResult {
   take_profit: number | null;
   companion_plan_id?: string | null;
   companion_note?: string | null;
+  tickets?: (number | null)[];
+  quantity_filled?: number;
+  quantity_requested?: number;
+  partial?: boolean;
   account: { login: number; trade_mode: string; balance: number };
 }
 
@@ -51,11 +59,12 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
   const [error, setError] = useState<string | null>(null);
   const [filled, setFilled] = useState<ConfirmResult | null>(null);
   const [pin, setPin] = useState('');
+  const [qty, setQty] = useState(1);
 
   const load = useCallback(async () => {
     try {
       const p = await apiGet<Proposal>(
-        `/mt5/trade/briefing-proposal?instrument=${encodeURIComponent(instrument)}`,
+        `/mt5/trade/briefing-proposal?instrument=${encodeURIComponent(instrument)}&quantity=${qty}`,
         { fresh: true },
       );
       setProposal(p);
@@ -63,7 +72,7 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
     } catch (e) {
       setError((e as ApiError).message);
     }
-  }, [instrument]);
+  }, [instrument, qty]);
 
   useEffect(() => {
     setFilled(null);
@@ -123,11 +132,12 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
         <div className="rounded-xl border border-good/40 bg-good/5 p-3 text-sm">
           <div className="flex items-center gap-2 font-medium text-fg">
             <CheckCircle2 className="h-4 w-4 text-good" />
-            {filled.direction} {filled.volume} lots {filled.instrument} filled at{' '}
+            {filled.direction} {filled.volume} lots × {filled.quantity_filled ?? 1} order
+            {(filled.quantity_filled ?? 1) === 1 ? '' : 's'} {filled.instrument} filled at{' '}
             {price(filled.fill_price, filled.instrument)}
           </div>
           <p className="mt-1 text-xs text-muted">
-            Ticket {filled.ticket} · stop {price(filled.stop_loss, filled.instrument)} · target{' '}
+            Ticket{(filled.tickets?.length ?? 0) > 1 ? 's' : ''} {(filled.tickets ?? [filled.ticket]).join(', ')} · stop {price(filled.stop_loss, filled.instrument)} · target{' '}
             {price(filled.take_profit, filled.instrument)} · demo account {filled.account.login}
           </p>
           <p className="mt-1 text-xs text-muted">
@@ -152,6 +162,24 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
             <KV k="Take-profit (2R)" v={<span className="num text-good">{price(proposal.take_profit, proposal.instrument)}</span>} />
             <KV k="Risk if stopped" v={<span className="num">{money(proposal.risk_usd)}</span>} />
           </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-muted">Orders under this signal:</span>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                onClick={() => setQty(n)}
+                className={`num rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                  qty === n ? 'border-gold/60 bg-gold-soft text-gold' : 'border-line-2 bg-panel text-muted hover:text-fg'
+                }`}
+              >
+                {n}×
+              </button>
+            ))}
+            <span className="text-xs text-muted">
+              = {proposal.total_volume} lots total · risk {money(proposal.total_risk_usd)} ({proposal.total_risk_pct}% if
+              all stopped)
+            </span>
+          </div>
           {proposal.strategy?.evidence_note && (
             <p className="mt-2 text-xs leading-relaxed text-muted">{proposal.strategy.evidence_note}</p>
           )}
@@ -175,7 +203,9 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
               className="inline-flex items-center gap-2 rounded-lg bg-gold px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
             >
               <Zap className="h-4 w-4" />
-              {busy ? 'Sending to MT5…' : `Place ${proposal.direction} ${proposal.volume} lots on demo`}
+              {busy
+                ? 'Sending to MT5…'
+                : `Place ${proposal.direction} ${proposal.total_volume ?? proposal.volume} lots on demo${qty > 1 ? ` (${qty} orders)` : ''}`}
             </button>
           </div>
           <p className="mt-2 text-xs text-muted">

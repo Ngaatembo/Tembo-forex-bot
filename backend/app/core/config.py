@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     demo_execution_config_id: str = "vsc_exp4_usdjpy_h1_breakout_55"
     demo_execution_risk_pct: float = 0.5
     demo_execution_max_lots: float = 0.05
+    # One signal may place several identical demo orders (each with SL/TP) so
+    # a strong signal can be sized up in tranches. Each order still risks
+    # demo_execution_risk_pct; total risk = per-order x quantity, shown on
+    # the confirmation card before anything is sent.
+    demo_execution_max_orders: int = 5
     # Extra gate on top of the family password: the confirm endpoint refuses
     # to place anything without this PIN. Family members can see the proposal
     # but cannot execute it. Empty = execution refuses to run at all.

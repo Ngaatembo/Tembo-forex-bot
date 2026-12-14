@@ -395,7 +395,17 @@ async def _briefing_signal(instrument: str) -> dict | None:
     return result
 
 
-async def _build_briefing_proposal(instrument: str) -> dict:
+def _require_pin(payload: dict) -> None:
+    settings = get_settings()
+    if not settings.enable_demo_execution:
+        raise HTTPException(status_code=403, detail="Demo execution is switched off.")
+    if not settings.demo_execution_pin:
+        raise HTTPException(status_code=403, detail="DEMO_EXECUTION_PIN is not set, so no order can be confirmed.")
+    if not hmac.compare_digest(str(payload.get("pin", "")), settings.demo_execution_pin):
+        raise HTTPException(status_code=403, detail="Wrong trade PIN.")
+
+
+async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
     settings = get_settings()
     if not settings.enable_demo_execution:
         return {"available": False, "instrument": instrument,
@@ -427,11 +437,13 @@ async def _build_briefing_proposal(instrument: str) -> dict:
     if account.get("trade_mode") != "DEMO":
         raise HTTPException(status_code=403, detail="Refusing to trade: MT5 account is not a DEMO account.")
 
+    quantity = max(1, min(int(quantity or 1), int(settings.demo_execution_max_orders or 1)))
     contract = await _bridge_get("/symbol", {"symbol": instrument.replace("/", "")})
+    # Multiple positions per symbol are allowed (hedging account). Existing
+    # positions are reported, not blocking — the quantity in the signed
+    # token is what bounds this batch.
     positions = await _bridge_get("/positions")
-    if any(p.get("symbol") == contract["symbol"] for p in positions.get("positions", [])):
-        return {"available": False, "instrument": instrument,
-                "reason": "A position on this symbol is already open. Close it before confirming another."}
+    existing_count = sum(1 for p in positions.get("positions", []) if p.get("symbol") == contract["symbol"])
 
     balance = float(account["balance"])
     risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
@@ -465,6 +477,7 @@ async def _build_briefing_proposal(instrument: str) -> dict:
         "login": int(account["login"]),
         "source": "bot_briefing",
         "strategy": strategy_name,
+        "quantity": quantity,
         "expires_at": int(time.time()) + TOKEN_TTL_SECONDS,
     }
     evidence_note = (
@@ -485,6 +498,11 @@ async def _build_briefing_proposal(instrument: str) -> dict:
         "take_profit": float(target) if target is not None else None,
         "risk_usd": round(lots * loss_per_lot, 2),
         "risk_pct": settings.demo_execution_risk_pct,
+        "quantity": quantity,
+        "total_volume": round(lots * quantity, 2),
+        "total_risk_usd": round(lots * loss_per_lot * quantity, 2),
+        "total_risk_pct": round(float(settings.demo_execution_risk_pct) * quantity, 2),
+        "existing_positions": existing_count,
         "stop_distance": round(stop_distance, 6),
         "account": {
             "login": int(account["login"]), "server": account.get("server"),
@@ -503,8 +521,8 @@ async def _build_briefing_proposal(instrument: str) -> dict:
 
 
 @router.get("/briefing-proposal")
-async def demo_briefing_proposal(instrument: str = "USD/JPY") -> dict:
-    return await _build_briefing_proposal(instrument)
+async def demo_briefing_proposal(instrument: str = "USD/JPY", quantity: int = 1) -> dict:
+    return await _build_briefing_proposal(instrument, quantity=quantity)
 
 
 @router.post("/briefing-confirm")
@@ -534,17 +552,24 @@ async def demo_briefing_confirm(payload: dict) -> dict:
     stop = float(signed["stop_loss"])
     target = signed.get("take_profit")
     target = float(target) if target is not None else None
-    result = await _bridge_post(
-        "/order",
-        {
-            "symbol": signed["mt5_symbol"],
-            "direction": signed["direction"],
-            "volume": float(signed["volume"]),
-            "stop_loss": stop,
-            "take_profit": target,
-            "comment": "TEMBO demo",
-        },
-    )
+    quantity = max(1, min(int(signed.get("quantity") or 1), int(settings.demo_execution_max_orders or 1)))
+    results: list[dict] = []
+    for _ in range(quantity):
+        res = await _bridge_post(
+            "/order",
+            {
+                "symbol": signed["mt5_symbol"],
+                "direction": signed["direction"],
+                "volume": float(signed["volume"]),
+                "stop_loss": stop,
+                "take_profit": target,
+                "comment": "TEMBO demo",
+            },
+        )
+        results.append(res)
+        if not res.get("success"):
+            break
+    result = next((r for r in results if r.get("success")), results[0] if results else {})
 
     from app.database.models import DemoOrder, TradeCompanionPlan
     from app.database.session import AsyncSessionLocal
@@ -553,28 +578,30 @@ async def demo_briefing_confirm(payload: dict) -> dict:
     companion_id = None
     companion_note = None
     async with AsyncSessionLocal() as db:
-        row = DemoOrder(
-            status="FILLED" if result.get("success") else "REJECTED",
-            instrument=signed["instrument"],
-            timeframe="h1",
-            direction=signed["direction"],
-            volume=float(signed["volume"]),
-            entry_price=float(fill_price),
-            stop_loss=stop,
-            take_profit=target,
-            risk_usd=None,
-            account_login=int(account["login"]),
-            account_balance=float(account["balance"]),
-            ticket=result.get("order"),
-            fill_price=result.get("price"),
-            retcode=result.get("retcode"),
-            detail=result.get("comment"),
-            bridge_response=result,
-        )
-        db.add(row)
-        await db.commit()
-        await db.refresh(row)
-        order_id = str(row.id)
+        order_id = None
+        for res in results:
+            row = DemoOrder(
+                status="FILLED" if res.get("success") else "REJECTED",
+                instrument=signed["instrument"],
+                timeframe="h1",
+                direction=signed["direction"],
+                volume=float(signed["volume"]),
+                entry_price=float(res.get("price") or signed["entry"]),
+                stop_loss=stop,
+                take_profit=target,
+                risk_usd=None,
+                account_login=int(account["login"]),
+                account_balance=float(account["balance"]),
+                ticket=res.get("order"),
+                fill_price=res.get("price"),
+                retcode=res.get("retcode"),
+                detail=res.get("comment"),
+                bridge_response=res,
+            )
+            db.add(row)
+            await db.commit()
+            await db.refresh(row)
+            order_id = str(row.id)
 
         # Guide the filled trade: a companion plan gives live HOLD/PROTECT/EXIT
         # evaluation (in R) on the Bot and Companion pages.
@@ -616,7 +643,8 @@ async def demo_briefing_confirm(payload: dict) -> dict:
                 await db.refresh(plan_row)
                 companion_id = str(plan_row.id)
 
-    if not result.get("success"):
+    filled = [r for r in results if r.get("success")]
+    if not filled:
         raise HTTPException(
             status_code=502,
             detail=(f"MT5 rejected the order (retcode {result.get('retcode')}: "
@@ -627,6 +655,10 @@ async def demo_briefing_confirm(payload: dict) -> dict:
         "status": "FILLED",
         "order_id": order_id,
         "ticket": result.get("order"),
+        "tickets": [r.get("order") for r in filled],
+        "quantity_filled": len(filled),
+        "quantity_requested": quantity,
+        "partial": len(filled) < quantity,
         "fill_price": result.get("price"),
         "volume": result.get("volume"),
         "direction": signed["direction"],
@@ -641,6 +673,126 @@ async def demo_briefing_confirm(payload: dict) -> dict:
             "balance": float(account["balance"]),
         },
     }
+
+
+@router.get("/positions")
+async def demo_trade_positions() -> dict:
+    """Open MT5 positions with protection flags, for the manage panel."""
+    body = await _bridge_get("/positions")
+    positions = body.get("positions", [])
+    for p in positions:
+        p["has_stop_loss"] = bool(p.get("stop_loss"))
+        p["has_take_profit"] = bool(p.get("take_profit"))
+        p["naked"] = not p["has_stop_loss"] or not p["has_take_profit"]
+    return {
+        "positions": positions,
+        "count": len(positions),
+        "naked_count": sum(1 for p in positions if p["naked"]),
+        "floating_profit": round(sum(float(p.get("profit") or 0) for p in positions), 2),
+    }
+
+
+def _digits_for(symbol: str) -> int:
+    if "JPY" in symbol:
+        return 3
+    if symbol.startswith("XAU"):
+        return 2
+    return 5
+
+
+async def _atr_for(instrument: str) -> float | None:
+    from app.api.routes.bot import briefing
+
+    result = await briefing(instrument=instrument, timeframe="h1", risk_pct=1.0, account_equity=None)
+    return (result.get("risk_plan") or {}).get("atr")
+
+
+@router.post("/protect")
+async def demo_trade_protect(payload: dict) -> dict:
+    """Attach SL (2.5xATR from entry) + TP (2R) to naked positions.
+
+    Scope: {"pin": ..., "ticket": N} | {"pin": ..., "symbol": "EUR/USD"} |
+    {"pin": ..., "all_naked": true}. Default scope when nothing given:
+    all naked positions. Positions that already have SL+TP are untouched
+    unless a specific ticket is named.
+    """
+    _require_pin(payload)
+    body = await _bridge_get("/positions")
+    positions = body.get("positions", [])
+    if payload.get("ticket") is not None:
+        targets = [p for p in positions if int(p["ticket"]) == int(payload["ticket"])]
+    elif payload.get("symbol"):
+        sym = str(payload["symbol"]).replace("/", "").upper()
+        targets = [p for p in positions if p["symbol"] == sym and (not p.get("stop_loss") or not p.get("take_profit"))]
+    else:
+        targets = [p for p in positions if not p.get("stop_loss") or not p.get("take_profit")]
+
+    protected, failed = [], []
+    atr_cache: dict[str, float | None] = {}
+    for p in targets:
+        symbol = p["symbol"]
+        instrument = {"EURUSD": "EUR/USD", "GBPUSD": "GBP/USD",
+                      "USDJPY": "USD/JPY", "XAUUSD": "XAU/USD"}.get(symbol)
+        if instrument is None:
+            failed.append({"ticket": p["ticket"], "detail": f"Unsupported symbol {symbol}"})
+            continue
+        if instrument not in atr_cache:
+            atr_cache[instrument] = await _atr_for(instrument)
+        atr = atr_cache[instrument]
+        if not atr:
+            failed.append({"ticket": p["ticket"], "detail": "No ATR available to size the stop"})
+            continue
+        dist = 2.5 * float(atr)
+        entry = float(p["price_open"])
+        digits = _digits_for(symbol)
+        if p["type"] == "BUY":
+            sl, tp = round(entry - dist, digits), round(entry + 2 * dist, digits)
+        else:
+            sl, tp = round(entry + dist, digits), round(entry - 2 * dist, digits)
+        try:
+            res = await _bridge_post("/modify", {"ticket": int(p["ticket"]), "stop_loss": sl, "take_profit": tp})
+            if res.get("success"):
+                protected.append({"ticket": p["ticket"], "symbol": symbol, "stop_loss": sl, "take_profit": tp})
+            else:
+                failed.append({"ticket": p["ticket"], "detail": f"retcode {res.get('retcode')}: {res.get('comment')}"})
+        except HTTPException as exc:
+            failed.append({"ticket": p["ticket"], "detail": exc.detail})
+    return {"protected": protected, "protected_count": len(protected), "failed": failed, "failed_count": len(failed)}
+
+
+@router.post("/close")
+async def demo_trade_close(payload: dict) -> dict:
+    """Close positions on the DEMO account at market.
+
+    Scope: {"pin": ..., "ticket": N} | {"pin": ..., "symbol": "EUR/USD"} |
+    {"pin": ..., "all": true}. Closing is irreversible — the UI confirms
+    first; the PIN is still required here.
+    """
+    _require_pin(payload)
+    body = await _bridge_get("/positions")
+    positions = body.get("positions", [])
+    if payload.get("ticket") is not None:
+        targets = [p for p in positions if int(p["ticket"]) == int(payload["ticket"])]
+    elif payload.get("symbol"):
+        sym = str(payload["symbol"]).replace("/", "").upper()
+        targets = [p for p in positions if p["symbol"] == sym]
+    elif payload.get("all"):
+        targets = positions
+    else:
+        raise HTTPException(status_code=400, detail="Provide a ticket, a symbol, or all=true.")
+
+    closed, failed = [], []
+    for p in targets:
+        try:
+            res = await _bridge_post("/close", {"ticket": int(p["ticket"])})
+            if res.get("success"):
+                closed.append({"ticket": p["ticket"], "symbol": p["symbol"],
+                               "profit_at_close": p.get("profit")})
+            else:
+                failed.append({"ticket": p["ticket"], "detail": f"retcode {res.get('retcode')}: {res.get('comment')}"})
+        except HTTPException as exc:
+            failed.append({"ticket": p["ticket"], "detail": exc.detail})
+    return {"closed": closed, "closed_count": len(closed), "failed": failed, "failed_count": len(failed)}
 
 
 @router.get("/orders")
