@@ -287,6 +287,19 @@ async def briefing(
     except Exception:
         fwd_streak_reason = None
 
+    # Signal freshness: the strategies were backtested entering at the NEXT
+    # bar open after the signal close. A SIGNAL_READY that lingers all hour
+    # invites entering anytime at any price — chasing. If price has already
+    # run more than 0.5xATR from the signal candle's close in the signal
+    # direction, the signal is stale and expires (no entry).
+    chase_atr = None
+    signal_stale = False
+    if strategy_signal and atr and closes and price is not None:
+        signal_close = float(closes[-1])
+        directed_move = (float(price) - signal_close) if strategy_signal == "BUY" else (signal_close - float(price))
+        chase_atr = directed_move / float(atr)
+        signal_stale = chase_atr > 0.5
+
     if floating_pct is not None and floating_pct <= -1.5:
         decision = "NO_TRADE"
         reason = (f"Equity breaker tripped: floating loss {floating_pct:.2f}% of equity (limit −1.5%). "
@@ -304,6 +317,12 @@ async def briefing(
                   "Costs would eat the edge — wait for normal spread.")
     elif str(macro.level).upper() == "HIGH":
         decision, reason = "NO_TRADE", f"Macro news risk is HIGH ({macro.reason}). Stand aside until the event passes."
+    elif signal_stale:
+        decision, reason = "NO_TRADE", (
+            f"{strategy_name} fired {strategy_signal} at the last {timeframe} close, but price has already "
+            f"run {chase_atr:.2f}x ATR from that close — entering now is chasing, not the backtested "
+            "next-open entry. This signal has expired; wait for the next candle."
+        )
     elif strategy_signal and risk_plan:
         decision = "SIGNAL_READY"
         reason = (f"{strategy_name} fired {strategy_signal} on the last completed {timeframe} candle. "

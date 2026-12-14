@@ -205,6 +205,25 @@ async def _build_proposal() -> dict:
             "reason": "A position on this symbol is already open. Close it before confirming another.",
         }
 
+    # Freshness expiry (same rule as the Bot briefing): the validated entry
+    # is the signal candle's close, backtested at the next open. If the live
+    # bridge price has already run >0.5xATR from that close in the trade
+    # direction, the signal is stale — refuse instead of inviting a chase.
+    atr_value = (decision.get("market_evidence") or {}).get("atr_14")
+    if atr_value:
+        tick = await _bridge_get("/price", {"symbol": contract["symbol"]})
+        live_price = float(tick.get("ask") or 0) if direction == "BUY" else float(tick.get("bid") or 0)
+        if live_price > 0:
+            directed = (live_price - float(entry)) if direction == "BUY" else (float(entry) - live_price)
+            if directed / float(atr_value) > 0.5:
+                return {
+                    "available": False,
+                    "instrument": instrument,
+                    "reason": (f"Signal expired: price already ran {directed / float(atr_value):.2f}x ATR from "
+                               "the signal close. Entering now is chasing — wait for the next candle."),
+                    "watch": await _breakout_watch(instrument),
+                }
+
     balance = float(account["balance"])
     risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
     stop_distance = abs(float(entry) - float(stop))
@@ -530,7 +549,7 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
         "observation, not a validated edge."
         if strategy_name.startswith("donchian") and instrument != "XAU/USD"
         else "Bot-briefing signal with computed stop/target from live ATR and MT5 equity."
-    )
+    ) + " Freshness: valid only while price stays within 0.5xATR of the signal close — after that it expires instead of inviting a late chase."
     return {
         "available": True,
         "instrument": instrument,
