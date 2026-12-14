@@ -20,6 +20,8 @@ interface Proposal {
   total_volume?: number;
   total_risk_usd?: number;
   total_risk_pct?: number;
+  risk_budget_usd?: number;
+  existing_risk_usd?: number;
   expires_in_seconds?: number;
   token?: string;
   account?: { login: number; balance: number; trade_mode?: string };
@@ -177,7 +179,10 @@ export default function SignalTradeCard({ instrument }: { instrument: string }) 
             ))}
             <span className="text-xs text-muted">
               = {proposal.total_volume} lots total · risk {money(proposal.total_risk_usd)} ({proposal.total_risk_pct}% if
-              all stopped)
+              all stopped). The {proposal.risk_pct}% is the cap for this whole signal — quantity splits it across
+              tickets, it never multiplies it.
+              {(proposal.existing_risk_usd ?? 0) > 0 &&
+                ` Already open in this direction: ${money(proposal.existing_risk_usd)} at risk, counted inside the ${money(proposal.risk_budget_usd)} cap.`}
             </span>
           </div>
           {proposal.strategy?.evidence_note && (

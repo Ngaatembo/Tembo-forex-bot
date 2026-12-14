@@ -16,6 +16,17 @@ interface Mt5Position {
   take_profit: number;
   profit: number;
   naked?: boolean;
+  risk_usd?: number | null;
+}
+
+interface RiskGroup {
+  symbol: string;
+  type: string;
+  count: number;
+  volume: number;
+  risk_usd: number;
+  risk_pct: number;
+  rule_breach: boolean;
 }
 
 interface PositionsPayload {
@@ -23,6 +34,9 @@ interface PositionsPayload {
   count: number;
   naked_count: number;
   floating_profit: number;
+  risk_budget_usd?: number;
+  risk_pct_rule?: number;
+  risk_by_group?: RiskGroup[];
 }
 
 interface ActionResult {
@@ -145,6 +159,20 @@ export default function OpenPositionsCard() {
         </div>
       )}
 
+      {(data?.risk_by_group ?? []).filter((g) => g.rule_breach).map((g) => (
+        <div key={`${g.symbol}-${g.type}`} className="mt-3 flex items-start gap-2 rounded-xl border border-bad/40 bg-bad/5 p-3 text-xs text-muted">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-bad" />
+          <span>
+            <span className="font-semibold text-fg">
+              0.5% rule breach: {g.type} {g.symbol} risks {money(g.risk_usd)} ({g.risk_pct}%) if its stops all
+              hit — cap is {money(data?.risk_budget_usd)}.
+            </span>{' '}
+            Same-direction tickets are one trade. Close the excess above, or Tembo will refuse new orders in
+            that direction until the risk is back under the cap.
+          </span>
+        </div>
+      ))}
+
       {msg && <p className="mt-3 text-xs text-good">{msg}</p>}
       {error && <p className="mt-3 text-xs text-bad">{error}</p>}
 
@@ -162,6 +190,7 @@ export default function OpenPositionsCard() {
               </span>
               <span className="num text-muted">
                 SL {p.stop_loss || '—'} · TP {p.take_profit || '—'}
+                {p.risk_usd != null && <> · risk {money(p.risk_usd)}</>}
               </span>
               {p.naked && <Pill tone="bad">No SL/TP</Pill>}
               <span className={`num font-medium ${p.profit >= 0 ? 'text-up' : 'text-down'}`}>{money(p.profit, { sign: true })}</span>

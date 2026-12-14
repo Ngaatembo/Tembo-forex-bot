@@ -446,7 +446,6 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
     existing_count = sum(1 for p in positions.get("positions", []) if p.get("symbol") == contract["symbol"])
 
     balance = float(account["balance"])
-    risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
     stop_distance = abs(float(entry) - float(stop))
     if stop_distance <= 0:
         return {"available": False, "instrument": instrument, "reason": "Stop distance is zero; refusing to size."}
@@ -457,13 +456,38 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
         return {"available": False, "instrument": instrument, "reason": "MT5 returned no usable tick value."}
 
     loss_per_lot = (stop_distance / tick_size) * tick_value
-    raw_lots = risk_usd / loss_per_lot if loss_per_lot > 0 else 0.0
-    lots = _round_step(raw_lots, float(contract["volume_step"]))
-    lots = min(lots, float(settings.demo_execution_max_lots), float(contract["volume_max"]))
+    if loss_per_lot <= 0:
+        return {"available": False, "instrument": instrument, "reason": "Cannot compute loss per lot from MT5 tick facts."}
+
+    # THE 0.5% RULE (owner rule, 2026-12-14): a stop-loss may never risk more
+    # than demo_execution_risk_pct of the account. That applies per IDEA
+    # (symbol + direction), not per ticket — 54 same-direction tickets are
+    # one trade. So the new batch's total risk plus the risk already open in
+    # this direction must stay within the budget; `quantity` splits the
+    # budget across tickets, it does not multiply it.
+    risk_budget_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    same_dir = [p for p in positions.get("positions", [])
+                if p.get("symbol") == contract["symbol"] and p.get("type") == direction]
+    existing_risk_usd = 0.0
+    for p in same_dir:
+        p_stop = float(p["stop_loss"]) if p.get("stop_loss") else float(entry)
+        p_dist = abs(float(p["price_open"]) - p_stop) if p.get("stop_loss") else stop_distance
+        existing_risk_usd += (p_dist / tick_size) * tick_value * float(p["volume"])
+    available_risk_usd = risk_budget_usd - existing_risk_usd
+    if available_risk_usd <= 0:
+        return {"available": False, "instrument": instrument,
+                "reason": (f"0.5% rule: {direction} {instrument} already risks "
+                           f"${existing_risk_usd:,.2f} at its stops. Close or let it finish before adding more.")}
+    total_lots = _round_step(available_risk_usd / loss_per_lot, float(contract["volume_step"]))
+    total_lots = min(total_lots, float(settings.demo_execution_max_lots) * quantity,
+                     float(contract["volume_max"]))
+    lots = _round_step(total_lots / quantity, float(contract["volume_step"]))
+    lots = min(lots, float(settings.demo_execution_max_lots))
     if lots < float(contract["volume_min"]):
         return {"available": False, "instrument": instrument,
-                "reason": (f"Stop is too wide for this balance: {lots:.2f} lots is below the "
-                           f"{contract['volume_min']} lot minimum.")}
+                "reason": (f"0.5% rule leaves only ${available_risk_usd:,.2f} of risk for this signal, "
+                           f"which sizes below the {contract['volume_min']} lot minimum per order. "
+                           "Use fewer orders, or close some same-direction exposure first.")}
 
     strategy_name = briefing_result.get("strategy") or "bot_briefing"
     payload = {
@@ -501,7 +525,9 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
         "quantity": quantity,
         "total_volume": round(lots * quantity, 2),
         "total_risk_usd": round(lots * loss_per_lot * quantity, 2),
-        "total_risk_pct": round(float(settings.demo_execution_risk_pct) * quantity, 2),
+        "total_risk_pct": round(lots * loss_per_lot * quantity / balance * 100, 2) if balance else 0,
+        "risk_budget_usd": round(risk_budget_usd, 2),
+        "existing_risk_usd": round(existing_risk_usd, 2),
         "existing_positions": existing_count,
         "stop_distance": round(stop_distance, 6),
         "account": {
@@ -677,18 +703,62 @@ async def demo_briefing_confirm(payload: dict) -> dict:
 
 @router.get("/positions")
 async def demo_trade_positions() -> dict:
-    """Open MT5 positions with protection flags, for the manage panel."""
+    """Open MT5 positions with protection flags and risk-at-stop totals.
+
+    Risk is grouped by symbol+direction (one idea = one risk), checked
+    against the owner's 0.5% rule: if that group's stops all hit together,
+    the loss must not exceed demo_execution_risk_pct of the balance.
+    """
+    settings = get_settings()
     body = await _bridge_get("/positions")
     positions = body.get("positions", [])
+    contracts: dict[str, dict] = {}
+    for p in positions:
+        sym = p.get("symbol", "")
+        if sym and sym not in contracts:
+            try:
+                contracts[sym] = await _bridge_get("/symbol", {"symbol": sym})
+            except Exception:
+                contracts[sym] = {}
+    account = await _bridge_get("/account")
+    balance = float(account.get("balance") or 0)
+    risk_budget = balance * (float(settings.demo_execution_risk_pct) / 100.0)
+
+    groups: dict[tuple[str, str], dict] = {}
     for p in positions:
         p["has_stop_loss"] = bool(p.get("stop_loss"))
         p["has_take_profit"] = bool(p.get("take_profit"))
         p["naked"] = not p["has_stop_loss"] or not p["has_take_profit"]
+        contract = contracts.get(p.get("symbol", ""), {})
+        tick_size = float(contract.get("tick_size") or contract.get("point") or 0)
+        tick_value = float(contract.get("tick_value") or 0)
+        if p.get("stop_loss") and tick_size > 0 and tick_value > 0:
+            p["risk_usd"] = round(abs(float(p["price_open"]) - float(p["stop_loss"]))
+                                  / tick_size * tick_value * float(p["volume"]), 2)
+        else:
+            p["risk_usd"] = None
+        key = (p.get("symbol", ""), p.get("type", ""))
+        g = groups.setdefault(key, {"symbol": key[0], "type": key[1], "count": 0,
+                                    "volume": 0.0, "risk_usd": 0.0, "floating_profit": 0.0})
+        g["count"] += 1
+        g["volume"] = round(g["volume"] + float(p.get("volume") or 0), 2)
+        g["risk_usd"] = round(g["risk_usd"] + float(p["risk_usd"] or 0), 2)
+        g["floating_profit"] = round(g["floating_profit"] + float(p.get("profit") or 0), 2)
+    risk_by_group = []
+    for g in groups.values():
+        g["risk_pct"] = round(g["risk_usd"] / balance * 100, 2) if balance else 0.0
+        g["rule_breach"] = g["risk_usd"] > risk_budget + 1e-9
+        risk_by_group.append(g)
+
     return {
         "positions": positions,
         "count": len(positions),
         "naked_count": sum(1 for p in positions if p["naked"]),
         "floating_profit": round(sum(float(p.get("profit") or 0) for p in positions), 2),
+        "balance": balance,
+        "risk_budget_usd": round(risk_budget, 2),
+        "risk_pct_rule": float(settings.demo_execution_risk_pct),
+        "risk_by_group": sorted(risk_by_group, key=lambda g: -g["risk_usd"]),
     }
 
 
