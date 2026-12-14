@@ -301,6 +301,7 @@ async def get_overview() -> dict:
         "configs": [_config_summary(c) for c in configs],
         "registry": _registry_summary(trials),
         "wave4": wave4,
+        "cleanroom_retest": _load_json(_RESULTS_DIR / "mt5_logic_retest.json", {}),
         "methodology": (
             "Research is read-only. A strategy is selected only from validated configs "
             "whose research-gate status survives. PROMISING is evidence to keep studying, "

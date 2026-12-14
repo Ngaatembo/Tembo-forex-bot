@@ -261,12 +261,24 @@ export default function OpenPositionsCard({
               <span className={`num font-medium ${p.profit >= 0 ? 'text-up' : 'text-down'}`}>{money(p.profit, { sign: true })}</span>
               {(() => {
                 const r = rMultiple(p);
-                return r != null ? (
-                  <span className={`num ${r >= 1 ? 'text-gold' : 'text-faint'}`}>
-                    {r >= 0 ? '+' : ''}
-                    {r.toFixed(2)}R
-                  </span>
-                ) : null;
+                if (r == null) return null;
+                const guide =
+                  r >= 2
+                    ? 'well in profit — Lock profit trails your stop up'
+                    : r >= 1
+                      ? 'past +1R — Lock profit to breakeven now'
+                      : r >= 0
+                        ? 'in profit, let it run'
+                        : 'losing — stop intact, no panic needed';
+                return (
+                  <>
+                    <span className={`num ${r >= 1 ? 'text-gold' : 'text-faint'}`}>
+                      {r >= 0 ? '+' : ''}
+                      {r.toFixed(2)}R
+                    </span>
+                    <span className="text-faint">{guide}</span>
+                  </>
+                );
               })()}
               <span className="ml-auto flex flex-wrap gap-1.5">
                 {p.naked && (

@@ -32,7 +32,17 @@ _state: dict = {
     "last_action": "Auto-trader has not checked yet.",
     "placed_count": 0,
     "last_ticket": None,
+    "recent_actions": [],
+    "today_realized_usd": None,
+    "daily_halt": False,
 }
+
+
+def _record(action: str) -> None:
+    _state["last_action"] = action
+    history = _state["recent_actions"]
+    history.insert(0, action)
+    del history[8:]
 
 
 def _runtime_enabled() -> bool:
@@ -53,6 +63,9 @@ def _status() -> dict:
         "last_action": _state["last_action"],
         "placed_count": _state["placed_count"],
         "last_ticket": _state["last_ticket"],
+        "recent_actions": _state["recent_actions"],
+        "today_realized_usd": _state["today_realized_usd"],
+        "daily_halt_active": bool(_state["daily_halt"]),
         "note": (
             "Demo auto-trader: places ONE order per fresh USD/JPY signal, each with "
             "stop + target attached, 0.5% risk, 1% total cap. Never stacks while a "
@@ -77,7 +90,7 @@ async def auto_toggle(payload: dict) -> dict:
         raise HTTPException(status_code=403, detail="Wrong trade PIN.")
     enabled = bool(payload.get("enabled"))
     _state["runtime_enabled"] = enabled
-    _state["last_action"] = (
+    _record(
         "Auto-trader ENABLED by owner (demo only, primary pair only, caps on)."
         if enabled else
         "Auto-trader STOPPED by owner (kill switch). Open positions are not closed automatically."
@@ -93,6 +106,38 @@ async def _tick() -> None:
         return
 
     from app.api.routes import mt5_trade as trade
+
+    # 1) Auto-trail: lock profits on open positions without waiting for the
+    # owner to press Lock profit. Internal server-side call with the
+    # configured PIN (same endpoint/logic as the manual button).
+    try:
+        trail_res = await trade.demo_trade_trail({"pin": settings.demo_execution_pin})
+        for act in trail_res.get("actions", []):
+            _record(f"AUTO-TRAIL: {act['detail']}")
+    except Exception:
+        logger.exception("Auto-trail step failed; continuing with signal check.")
+
+    # 2) Daily-loss halt: if today's realized P/L (closed deals, UTC) is at
+    # or beyond -1x the total-risk cap, open nothing new today. Trailing
+    # above still ran, so winners keep being protected.
+    try:
+        hist = await trade._bridge_get("/history", {"days": 2})
+        acct_now = await trade._bridge_get("/account")
+        today_pnl = float(hist.get("today_realized_usd") or 0)
+        _state["today_realized_usd"] = round(today_pnl, 2)
+        halt_limit = -float(acct_now["balance"]) * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
+        if today_pnl <= halt_limit:
+            _state["daily_halt"] = True
+            _record(
+                f"Daily-loss halt: today ${today_pnl:,.2f} realized hits the "
+                f"-${abs(halt_limit):,.2f} limit. No new auto trades today; trailing stays active."
+            )
+            return
+        _state["daily_halt"] = False
+    except Exception:
+        logger.exception("Daily-loss check failed; failing closed (no new auto order this tick).")
+        _record("Daily-loss check failed (bridge history unavailable) — no new order this tick.")
+        return
 
     instrument = settings.demo_execution_instrument.upper()
     try:
@@ -210,7 +255,7 @@ async def _tick() -> None:
     if result.get("success"):
         _state["placed_count"] += 1
         _state["last_ticket"] = result.get("order")
-        _state["last_action"] = (
+        _record(
             f"PLACED {signed['direction']} {signed['volume']} lots {signed['instrument']} "
             f"@ {result.get('price')} (ticket {result.get('order')}), "
             f"stop {stop}, target {target}."

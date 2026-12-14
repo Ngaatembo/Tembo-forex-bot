@@ -295,6 +295,43 @@ export default function Research() {
               </Notice>
             </Card>
           </div>
+
+          {ov.data.cleanroom_retest?.instruments && (
+            <Card
+              title="Clean-room logic retest — the bot's signal families"
+              subtitle="Public preset logic re-implemented from descriptions (no Apex code), BASE costs, CPCV folds. This is where today's Bot signals come from."
+              className="mt-4"
+            >
+              <div className="space-y-3">
+                {Object.entries(ov.data.cleanroom_retest.instruments).map(([inst, strategies]) =>
+                  Object.entries(strategies)
+                    .filter(([, s]) => s && typeof s === 'object' && 'trades' in s)
+                    .map(([name, s]) => (
+                      <div key={`${inst}-${name}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line pb-2 text-xs last:border-0">
+                        <span className="font-medium text-fg">{inst} · {humanize(name)}</span>
+                        <span className="num text-muted">{s.trades} trades</span>
+                        <span className="num text-muted">win {num(s.win_rate_pct, 1)}%</span>
+                        <span className={`num font-medium ${pfTone(s.profit_factor_r ?? 0)}`}>PF(R) {num(s.profit_factor_r)}</span>
+                        <span className="num text-muted">ΣR {num(s.sum_r, 1)}</span>
+                        <span className="num text-muted">CPCV folds positive {num((s.cpcv_positive_fold_fraction ?? 0) * 100, 0)}%</span>
+                        {ov.data?.cleanroom_retest?.dsr?.[`${inst}:${name}`] && (
+                          <span className="num text-faint">
+                            DSR {num(ov.data?.cleanroom_retest?.dsr?.[`${inst}:${name}`]?.registry_n, 2)}
+                          </span>
+                        )}
+                      </div>
+                    )),
+                )}
+              </div>
+              {ov.data.cleanroom_retest.note && (
+                <p className="mt-3 text-[11px] leading-relaxed text-faint">{ov.data.cleanroom_retest.note}</p>
+              )}
+              <Notice tone="warn">
+                Strongest lead in the building: Donchian on gold and the session strategies on USD/JPY. Still demo
+                evidence — the forward test (Bot page) is what turns this into proof.
+              </Notice>
+            </Card>
+          )}
         </>
       ) : null}
 

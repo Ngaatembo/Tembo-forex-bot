@@ -329,4 +329,24 @@ export interface ResearchOverview {
     }[];
   };
   methodology: string;
+  cleanroom_retest?: {
+    experiment?: string;
+    note?: string;
+    instruments?: Record<
+      string,
+      Record<
+        string,
+        {
+          trades?: number;
+          win_rate_pct?: number;
+          profit_factor_r?: number;
+          sum_r?: number;
+          compounded_pct_1pct_risk?: number;
+          cpcv_fold_mean_r?: number;
+          cpcv_positive_fold_fraction?: number;
+        }
+      >
+    >;
+    dsr?: Record<string, { registry_n?: number; registry_plus_apex_search_n?: number }>;
+  };
 }

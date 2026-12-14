@@ -9,6 +9,7 @@ exists in this first phase.
 import os
 import subprocess
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 import MetaTrader5 as mt5
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -514,4 +515,54 @@ def modify_position(body: ModifyRequest) -> dict:
         "symbol": position.symbol,
         "stop_loss": sl,
         "take_profit": tp,
+    }
+
+
+@app.get("/history", dependencies=[Depends(require_token)])
+def deal_history(days: int = Query(2, ge=1, le=30)) -> dict:
+    """Closed-deal history with today's realized P/L (UTC day).
+
+    Read-only. Powers the auto-trader's daily-loss halt: the backend sums
+    OUT deals (entry == DEAL_ENTRY_OUT) for the current UTC date.
+    """
+    require_connected()
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=days)
+    deals = mt5.history_deals_get(start.replace(tzinfo=None), (now + timedelta(days=1)).replace(tzinfo=None)) or []
+    today_utc = now.date()
+    today_realized = 0.0
+    today_deals = 0
+    rows = []
+    for d in deals:
+        try:
+            deal_time = datetime.fromtimestamp(int(d.time), tz=timezone.utc)
+        except Exception:
+            continue
+        pnl = float(d.profit) + float(d.swap) + float(d.commission)
+        is_today = deal_time.date() == today_utc
+        is_out = int(d.entry) == 1  # DEAL_ENTRY_OUT
+        if is_today and is_out:
+            today_realized += pnl
+            today_deals += 1
+        rows.append({
+            "ticket": int(d.ticket),
+            "time": int(d.time),
+            "symbol": d.symbol,
+            "type": int(d.type),
+            "entry": int(d.entry),
+            "volume": float(d.volume),
+            "price": float(d.price),
+            "profit": float(d.profit),
+            "swap": float(d.swap),
+            "commission": float(d.commission),
+            "pnl": round(pnl, 2),
+            "position_id": int(d.position_id),
+            "comment": d.comment,
+        })
+    rows.sort(key=lambda r: r["time"], reverse=True)
+    return {
+        "today_realized_usd": round(today_realized, 2),
+        "today_closed_deals": today_deals,
+        "deals": rows[:200],
+        "deal_count": len(rows),
     }

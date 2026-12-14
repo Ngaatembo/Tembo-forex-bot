@@ -584,7 +584,23 @@ async def live_decision(
     strategy_triggered = bool(strategy_result and strategy_result.triggered)
     macro_blocked = macro_blocks_trade(macro_risk.level)
 
-    if strategy_triggered and not macro_blocked and strategy_result.stop_loss is not None:
+    # Freshness expiry at the source: entry is the signal candle's close and
+    # the backtests entered at the next open. Once price has run >0.5xATR
+    # from that close in the signal direction, this decision is NO_TRADE —
+    # every consumer (Bot page, proposals, auto-trader) inherits the expiry.
+    signal_stale = False
+    chase_atr = None
+    _atr_now = snapshots[-1].atr_14 if snapshots else None
+    if strategy_triggered and strategy_result.entry is not None and _atr_now:
+        _directed = (
+            (float(current_price) - float(strategy_result.entry))
+            if strategy_signal == "BUY"
+            else (float(strategy_result.entry) - float(current_price))
+        )
+        chase_atr = _directed / float(_atr_now)
+        signal_stale = chase_atr > 0.5
+
+    if strategy_triggered and not macro_blocked and not signal_stale and strategy_result.stop_loss is not None:
         effective_decision = strategy_signal
         effective_entry = strategy_result.entry
         effective_stop = strategy_result.stop_loss
@@ -604,6 +620,11 @@ async def live_decision(
         strategy_reason = (
             f"{strategy_reason} Macro risk is {macro_risk.level}; "
             "the live strategy signal is blocked."
+        )
+    if signal_stale and strategy_triggered:
+        strategy_reason = (
+            f"{strategy_reason} Signal expired: price already ran {chase_atr:.2f}x ATR from the "
+            "signal close — entering now is chasing, not the backtested next-open entry."
         )
 
     # Owner-approved forward test: a PROMISING config may run on paper and

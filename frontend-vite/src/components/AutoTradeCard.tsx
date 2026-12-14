@@ -15,6 +15,9 @@ interface AutoStatus {
   placed_count: number;
   last_ticket: number | null;
   note: string;
+  recent_actions?: string[];
+  today_realized_usd?: number | null;
+  daily_halt_active?: boolean;
 }
 
 const btn =
@@ -102,7 +105,25 @@ export default function AutoTradeCard({
       </div>
 
       <p className="mt-2 text-xs leading-relaxed text-muted">{status?.note}</p>
+      {status?.daily_halt_active && (
+        <p className="mt-1.5">
+          <Pill tone="bad">Daily-loss halt active — no new auto trades today</Pill>
+        </p>
+      )}
+      {status?.today_realized_usd != null && (
+        <p className="num mt-1.5 text-xs text-muted">
+          Realized today: <span className={status.today_realized_usd >= 0 ? 'text-up' : 'text-down'}>${status.today_realized_usd.toFixed(2)}</span>
+          {' '}· auto-trail locks profits on open trades every minute
+        </p>
+      )}
       {status?.last_action && <p className="mt-1.5 text-xs text-fg">{status.last_action}</p>}
+      {(status?.recent_actions?.length ?? 0) > 1 && (
+        <ul className="mt-1.5 space-y-0.5 text-[11px] text-faint">
+          {status!.recent_actions!.slice(1, 5).map((a, i) => (
+            <li key={i}>· {a}</li>
+          ))}
+        </ul>
+      )}
       {status?.last_check_at && (
         <p className="mt-0.5 text-[11px] text-faint">
           Last check {new Date(status.last_check_at).toLocaleTimeString()} · every {status ? '' : ''}minute · refuses to
