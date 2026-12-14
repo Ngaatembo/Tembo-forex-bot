@@ -35,7 +35,17 @@ _state: dict = {
     "recent_actions": [],
     "today_realized_usd": None,
     "daily_halt": False,
+    "week_realized_usd": None,
+    "weekly_halt": False,
+    "_halt_notified_day": None,
 }
+
+# Profit-locking ladder thresholds (owner bundle 2026-12-14).
+PARTIAL_TAKE_R = 2.0        # bank 50% automatically at +2R
+PARTIAL_FRACTION = 0.5
+TIME_STOP_HOURS = 12.0      # dead-trade exit: older than this...
+TIME_STOP_MAX_R = 0.3       # ...and below +0.3R -> close
+WEEKLY_LOSS_CAP_PCT = 3.0   # halt new auto trades for the week at -3% realized
 
 
 def _record(action: str) -> None:
@@ -43,6 +53,29 @@ def _record(action: str) -> None:
     history = _state["recent_actions"]
     history.insert(0, action)
     del history[8:]
+
+
+async def _notify(title: str, body: str, tag: str) -> None:
+    """Push notification via the existing alerts service. Best-effort:
+    a notification failure must never fail a trading tick."""
+    try:
+        from app.alerts.service import _deliver
+
+        await _deliver({"title": title, "body": body, "tag": tag, "url": "/#/bot", "kind": "auto"})
+    except Exception:
+        logger.exception("Auto-trader notification failed (trade actions unaffected).")
+
+
+def _r_of(p: dict) -> float | None:
+    entry = float(p.get("price_open") or 0)
+    current = float(p.get("price_current") or entry)
+    tp = float(p.get("take_profit") or 0)
+    sl = float(p.get("stop_loss") or 0)
+    risk_dist = abs(tp - entry) / 2.0 if tp else (abs(entry - sl) if sl else 0)
+    if not risk_dist:
+        return None
+    move = (current - entry) if p.get("type") == "BUY" else (entry - current)
+    return round(move / risk_dist, 2)
 
 
 def _runtime_enabled() -> bool:
@@ -66,6 +99,8 @@ def _status() -> dict:
         "recent_actions": _state["recent_actions"],
         "today_realized_usd": _state["today_realized_usd"],
         "daily_halt_active": bool(_state["daily_halt"]),
+        "week_realized_usd": _state["week_realized_usd"],
+        "weekly_halt_active": bool(_state["weekly_halt"]),
         "note": (
             "Demo auto-trader: places ONE order per fresh USD/JPY signal, each with "
             "stop + target attached, 0.5% risk, 1% total cap. Never stacks while a "
@@ -110,36 +145,144 @@ async def _tick() -> None:
     # 1) Auto-trail: lock profits on open positions without waiting for the
     # owner to press Lock profit. Internal server-side call with the
     # configured PIN (same endpoint/logic as the manual button).
+    trail_details: list[str] = []
     try:
         trail_res = await trade.demo_trade_trail({"pin": settings.demo_execution_pin})
         for act in trail_res.get("actions", []):
+            trail_details.append(act["detail"])
             _record(f"AUTO-TRAIL: {act['detail']}")
+        if trail_details:
+            await _notify(
+                "Tembo locked in profit",
+                "; ".join(trail_details)[:300],
+                "tembo-auto-trail",
+            )
     except Exception:
         logger.exception("Auto-trail step failed; continuing with signal check.")
 
-    # 2) Daily-loss halt: if today's realized P/L (closed deals, UTC) is at
-    # or beyond -1x the total-risk cap, open nothing new today. Trailing
-    # above still ran, so winners keep being protected.
+    # 2) Deal history (8 days): powers the partial-take dedupe, entry times
+    # for the time stop, and the daily + weekly loss halts below.
     try:
-        hist = await trade._bridge_get("/history", {"days": 2})
+        hist = await trade._bridge_get("/history", {"days": 8})
         acct_now = await trade._bridge_get("/account")
+        balance_now = float(acct_now["balance"])
         today_pnl = float(hist.get("today_realized_usd") or 0)
         _state["today_realized_usd"] = round(today_pnl, 2)
-        halt_limit = -float(acct_now["balance"]) * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
-        if today_pnl <= halt_limit:
-            _state["daily_halt"] = True
-            _record(
-                f"Daily-loss halt: today ${today_pnl:,.2f} realized hits the "
-                f"-${abs(halt_limit):,.2f} limit. No new auto trades today; trailing stays active."
-            )
-            return
-        _state["daily_halt"] = False
+        week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+        week_pnl = sum(
+            float(r["pnl"]) for r in hist.get("deals", [])
+            if int(r.get("entry") or 0) == 1 and int(r.get("time") or 0) >= int(week_ago.timestamp())
+        )
+        _state["week_realized_usd"] = round(week_pnl, 2)
+        deals = hist.get("deals", [])
     except Exception:
-        logger.exception("Daily-loss check failed; failing closed (no new auto order this tick).")
-        _record("Daily-loss check failed (bridge history unavailable) — no new order this tick.")
+        logger.exception("History fetch failed; failing closed (no new auto order this tick).")
+        _record("History check failed (bridge unavailable) — no new order this tick.")
+        return
+
+    # 3) Profit management on bot-opened positions: automatic partial
+    # take-profit at +2R (bank 50% once per position), and a time stop that
+    # closes dead trades (older than TIME_STOP_HOURS and below +0.3R).
+    try:
+        from sqlalchemy import select
+
+        from app.database.models import DemoOrder
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            rows = (
+                await db.execute(
+                    select(DemoOrder.ticket, DemoOrder.created_at)
+                    .where(DemoOrder.ticket.is_not(None))
+                    .order_by(DemoOrder.created_at.desc())
+                    .limit(200)
+                )
+            ).all()
+        entry_times = {int(t): c for t, c in rows if c is not None}
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        took_partial_ids = {
+            int(r["position_id"]) for r in deals
+            if int(r.get("entry") or 0) == 1 and r.get("position_id")
+        }
+        pos_now = await trade._bridge_get("/positions")
+        for p in pos_now.get("positions", []):
+            if not str(p.get("comment") or "").upper().startswith("TEMBO"):
+                continue  # manual trades stay under the owner's hands
+            ticket = int(p["ticket"])
+            r_now = _r_of(p)
+            if r_now is None:
+                continue
+            if r_now >= PARTIAL_TAKE_R and ticket not in took_partial_ids:
+                part = await trade.demo_trade_close(
+                    {"pin": settings.demo_execution_pin, "ticket": ticket, "fraction": PARTIAL_FRACTION}
+                )
+                if part.get("closed_count"):
+                    msg = (f"AUTO PARTIAL: banked 50% of {p['symbol']} {p['type']} ticket {ticket} "
+                           f"at {r_now:+.2f}R (profit at close ${p.get('profit')}). Rest trails to target.")
+                    _record(msg)
+                    await _notify("Tembo banked 50% profit", msg, f"tembo-auto-partial-{ticket}")
+                continue
+            created = entry_times.get(ticket)
+            if created is not None:
+                age_h = (now_ts - int(created.timestamp())) / 3600.0
+                if age_h >= TIME_STOP_HOURS and r_now < TIME_STOP_MAX_R:
+                    closed = await trade.demo_trade_close(
+                        {"pin": settings.demo_execution_pin, "ticket": ticket}
+                    )
+                    if closed.get("closed_count"):
+                        msg = (f"AUTO TIME-STOP: closed dead {p['symbol']} {p['type']} ticket {ticket} "
+                               f"after {age_h:.1f}h at {r_now:+.2f}R (was going nowhere).")
+                        _record(msg)
+                        await _notify("Tembo time-stop closed a dead trade", msg, f"tembo-auto-timestop-{ticket}")
+    except Exception:
+        logger.exception("Auto profit-management step failed; continuing.")
+
+    # 4) Daily + weekly loss halts: open nothing new beyond the limits.
+    # Management above still ran, so winners stay protected during a halt.
+    day_key = datetime.now(timezone.utc).date().isoformat()
+    daily_limit = -balance_now * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
+    weekly_limit = -balance_now * (WEEKLY_LOSS_CAP_PCT / 100.0)
+    halt_reason = None
+    if today_pnl <= daily_limit:
+        halt_reason = (f"Daily-loss halt: today ${today_pnl:,.2f} realized hits the "
+                       f"-${abs(daily_limit):,.2f} limit.")
+    elif week_pnl <= weekly_limit:
+        halt_reason = (f"Weekly-loss halt: this week ${week_pnl:,.2f} realized hits the "
+                       f"-${abs(weekly_limit):,.2f} (3%) limit.")
+    _state["daily_halt"] = halt_reason is not None and today_pnl <= daily_limit
+    _state["weekly_halt"] = halt_reason is not None and week_pnl <= weekly_limit
+    if halt_reason:
+        _record(f"{halt_reason} No new auto trades; trailing/partials stay active.")
+        if _state.get("_halt_notified_day") != day_key:
+            _state["_halt_notified_day"] = day_key
+            await _notify("Tembo auto-trader halted (loss limit)", halt_reason + " No new auto trades until the window resets.", "tembo-auto-halt")
         return
 
     instrument = settings.demo_execution_instrument.upper()
+
+    # 5) News blackout: no brand-new auto entry within 1 hour before a
+    # HIGH-importance central-bank decision for this pair's currencies
+    # (USD/JPY -> USD/JPY events). The briefing macro gate still applies too.
+    try:
+        from app.news_engine.context import get_upcoming_macro_events
+
+        events = await get_upcoming_macro_events(lookahead_hours=2, lookback_hours=0) or []
+        pair_ccys = {"USDJPY": {"USD", "JPY"}, "EURUSD": {"EUR", "USD"},
+                     "GBPUSD": {"GBP", "USD"}, "XAUUSD": {"USD"}}.get(
+            instrument.replace("/", ""), set())
+        now_utc = datetime.now(timezone.utc)
+        blocking = [
+            e for e in events
+            if e.currency in pair_ccys
+            and str(e.importance).upper() == "HIGH"
+            and e.timestamp <= now_utc + timedelta(hours=1)
+        ]
+        if blocking:
+            _record(f"News blackout: {blocking[0].event_name} within 1h — no new auto entry.")
+            return
+    except Exception:
+        logger.exception("News blackout check failed; briefing macro gate still applies.")
+
     try:
         proposal = await trade._build_briefing_proposal(instrument, quantity=1)
     except Exception as exc:  # bridge down etc. — log, never crash the loop
@@ -262,10 +405,20 @@ async def _tick() -> None:
         )
         logger.info("Demo auto-trader placed %s %s %s ticket=%s",
                     signed["direction"], signed["volume"], signed["instrument"], result.get("order"))
+        await _notify(
+            f"Tembo auto-trade: {signed['direction']} {signed['instrument']}",
+            f"{signed['volume']} lots @ {result.get('price')} · stop {stop} · target {target} · ticket {result.get('order')}",
+            f"tembo-auto-{result.get('order')}",
+        )
     else:
         _state["last_action"] = (
             f"MT5 rejected the auto order (retcode {result.get('retcode')}: "
             f"{result.get('comment')}). Nothing opened; will not retry this signal."
+        )
+        await _notify(
+            "Tembo auto order rejected",
+            f"MT5 retcode {result.get('retcode')}: {result.get('comment')}. Nothing opened.",
+            "tembo-auto-rejected",
         )
         logger.warning("Demo auto-trader order rejected: retcode=%s", result.get("retcode"))
 

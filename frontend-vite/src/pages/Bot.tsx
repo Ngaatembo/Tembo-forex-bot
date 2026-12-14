@@ -8,6 +8,7 @@ import DemoTradeCard from '../components/DemoTradeCard';
 import SignalTradeCard from '../components/SignalTradeCard';
 import OpenPositionsCard from '../components/OpenPositionsCard';
 import AutoTradeCard from '../components/AutoTradeCard';
+import WeeklyReviewCard from '../components/WeeklyReviewCard';
 import type { Tone } from '../lib/format';
 
 interface Donchian {
@@ -174,6 +175,8 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
           <SignalTradeCard instrument={instrument} pin={tradePin} onPinChange={setTradePin} />
 
           <AutoTradeCard pin={tradePin} onPinChange={setTradePin} />
+
+          <WeeklyReviewCard />
 
           <OpenPositionsCard pin={tradePin} onPinChange={setTradePin} />
 

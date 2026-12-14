@@ -563,6 +563,6 @@ def deal_history(days: int = Query(2, ge=1, le=30)) -> dict:
     return {
         "today_realized_usd": round(today_realized, 2),
         "today_closed_deals": today_deals,
-        "deals": rows[:200],
+        "deals": rows[:1000],
         "deal_count": len(rows),
     }

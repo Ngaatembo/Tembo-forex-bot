@@ -1027,6 +1027,38 @@ async def demo_trade_trail(payload: dict) -> dict:
     return {"actions": actions, "trailed_count": len(actions), "skipped": skipped, "skipped_count": len(skipped)}
 
 
+@router.get("/review")
+async def demo_trade_review(days: int = 7) -> dict:
+    """Weekly scoreboard from real MT5 deal history: net P/L, win rate,
+    profit factor, best/worst, per-symbol breakdown. Read-only."""
+    hist = await _bridge_get("/history", {"days": int(days) + 1})
+    now_ts = int(time.time())
+    cutoff = now_ts - int(days) * 86400
+    outs = [r for r in hist.get("deals", [])
+            if int(r.get("entry") or 0) == 1 and int(r.get("time") or 0) >= cutoff]
+    pnls = [float(r["pnl"]) for r in outs]
+    gross_wins = sum(p for p in pnls if p > 0)
+    gross_losses = abs(sum(p for p in pnls if p < 0))
+    by_symbol: dict[str, dict] = {}
+    for r in outs:
+        g = by_symbol.setdefault(r["symbol"], {"symbol": r["symbol"], "deals": 0, "net_pnl": 0.0})
+        g["deals"] += 1
+        g["net_pnl"] = round(g["net_pnl"] + float(r["pnl"]), 2)
+    return {
+        "days": int(days),
+        "closed_deals": len(outs),
+        "wins": sum(1 for p in pnls if p > 0),
+        "losses": sum(1 for p in pnls if p < 0),
+        "win_rate_pct": round(100.0 * sum(1 for p in pnls if p > 0) / len(pnls), 1) if pnls else None,
+        "net_pnl_usd": round(sum(pnls), 2),
+        "profit_factor": round(gross_wins / gross_losses, 3) if gross_losses > 0 else None,
+        "best_deal_usd": round(max(pnls), 2) if pnls else None,
+        "worst_deal_usd": round(min(pnls), 2) if pnls else None,
+        "today_realized_usd": hist.get("today_realized_usd"),
+        "by_symbol": sorted(by_symbol.values(), key=lambda g: -abs(g["net_pnl"])),
+    }
+
+
 @router.get("/orders")
 async def demo_trade_orders(limit: int = 20) -> dict:
     from sqlalchemy import select
