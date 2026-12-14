@@ -7,7 +7,7 @@ Every trade/signal-related table carries explicit timestamps for auditability.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -361,9 +361,11 @@ class DemoOrder(Base):
     stop_loss: Mapped[float | None] = mapped_column(Float, nullable=True)
     take_profit: Mapped[float | None] = mapped_column(Float, nullable=True)
     risk_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
-    account_login: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    account_login: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     account_balance: Mapped[float | None] = mapped_column(Float, nullable=True)
-    ticket: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # MT5 tickets are 64-bit (e.g. 11882568700) — Integer overflowed and
+    # silently broke every audit write after a successful fill.
+    ticket: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     fill_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     retcode: Mapped[int | None] = mapped_column(Integer, nullable=True)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -145,6 +145,12 @@ async def lifespan(_: FastAPI):
         from app.research.shadow_store import shadow_loop
 
         shadow_task = asyncio.create_task(shadow_loop())
+    auto_trade_task = None
+    if settings.enable_demo_execution:
+        from app.auto_trader import auto_trade_loop
+
+        auto_trade_task = asyncio.create_task(auto_trade_loop())
+        logger.info("Demo auto-trader checker started (runtime toggle governs placement).")
     companion_task = None
     if settings.enable_companion_watcher:
         from app.companion.watcher import companion_loop
@@ -153,6 +159,12 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        if auto_trade_task is not None:
+            auto_trade_task.cancel()
+            try:
+                await auto_trade_task
+            except asyncio.CancelledError:
+                pass
         if companion_task is not None:
             companion_task.cancel()
             try:
@@ -220,6 +232,9 @@ app.include_router(news.router)
 app.include_router(bot.router)
 app.include_router(mt5.router)
 app.include_router(mt5_trade.router)
+from app.auto_trader import router as auto_trader_router  # noqa: E402
+
+app.include_router(auto_trader_router)
 app.include_router(companion.router)
 app.include_router(admin_data.router)
 app.include_router(reliability.router)

@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # direction capped at 1% until the forward test produces real statistics
     # (interim gate: >=100 closed trades / >=3 months). Raise only on data.
     demo_execution_max_total_risk_pct: float = 1.0
+    # Stage 3 demo automation: when on (and toggled on by the owner with the
+    # PIN), Tembo places one demo order per fresh primary-pair signal —
+    # same caps, DEMO-only, fully audited. Off by default.
+    enable_demo_auto_trade: bool = False
+    demo_auto_check_seconds: int = 60
     # Extra gate on top of the family password: the confirm endpoint refuses
     # to place anything without this PIN. Family members can see the proposal
     # but cannot execute it. Empty = execution refuses to run at all.

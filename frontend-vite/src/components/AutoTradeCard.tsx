@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Bot, OctagonX, Play, RefreshCw } from 'lucide-react';
+import { apiGet, apiPost } from '../lib/api';
+import type { ApiError } from '../lib/api';
+import { Pill } from './ui';
+import { Card } from './ui';
+
+interface AutoStatus {
+  enabled: boolean;
+  configured: boolean;
+  demo_execution_enabled: boolean;
+  primary_instrument: string;
+  last_check_at: string | null;
+  last_action: string;
+  placed_count: number;
+  last_ticket: number | null;
+  note: string;
+}
+
+const btn =
+  'inline-flex items-center gap-1.5 rounded-lg border border-line-2 bg-panel px-3 py-1.5 text-xs font-medium text-muted hover:text-fg';
+
+/**
+ * Stage-3 demo automation control: Tembo places one demo order per fresh
+ * primary-pair signal on its own. The owner grants it once (PIN) and can
+ * stop it instantly here. Demo account only, hard caps always apply.
+ */
+export default function AutoTradeCard({
+  pin: sharedPin,
+  onPinChange,
+}: {
+  pin?: string;
+  onPinChange?: (v: string) => void;
+} = {}) {
+  const [status, setStatus] = useState<AutoStatus | null>(null);
+  const [localPin, setLocalPin] = useState('');
+  const pin = sharedPin ?? localPin;
+  const setPin = onPinChange ?? setLocalPin;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await apiGet<AutoStatus>('/mt5/trade/auto/status', { fresh: true }));
+      setError(null);
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), 30_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  async function toggle(enabled: boolean) {
+    if (!pin.trim()) {
+      setError('Type the trade PIN in this card first — it grants or stops the automation.');
+      return;
+    }
+    if (
+      enabled &&
+      !window.confirm(
+        `Enable demo automation? Tembo will place ONE ${status?.primary_instrument ?? 'USD/JPY'} demo order per fresh signal, with stop/target attached, 0.5% risk each, 1% total cap. You can stop it any time here.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiPost<AutoStatus>('/mt5/trade/auto/toggle', { enabled, pin: pin.trim() });
+      setStatus(res);
+      if (!enabled) setPin('');
+    } catch (e) {
+      setError((e as ApiError).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const enabled = status?.enabled ?? false;
+
+  return (
+    <Card
+      title="Auto-trader — Tembo works while you watch"
+      subtitle="When ON, Tembo checks every minute and places one demo order per fresh USD/JPY signal itself — you oversee, it executes. Demo account only."
+      action={
+        <button onClick={() => void load()} className={btn}>
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh
+        </button>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Bot className={`h-5 w-5 ${enabled ? 'text-gold' : 'text-faint'}`} />
+        <Pill tone={enabled ? 'good' : 'muted'}>{enabled ? 'ON — placing demo orders itself' : 'OFF — manual confirm only'}</Pill>
+        <span className="text-xs text-muted">
+          Primary pair {status?.primary_instrument ?? 'USD/JPY'} · placed by auto-trader: {status?.placed_count ?? 0}
+          {status?.last_ticket ? ` · last ticket ${status.last_ticket}` : ''}
+        </span>
+      </div>
+
+      <p className="mt-2 text-xs leading-relaxed text-muted">{status?.note}</p>
+      {status?.last_action && <p className="mt-1.5 text-xs text-fg">{status.last_action}</p>}
+      {status?.last_check_at && (
+        <p className="mt-0.5 text-[11px] text-faint">
+          Last check {new Date(status.last_check_at).toLocaleTimeString()} · every {status ? '' : ''}minute · refuses to
+          stack while a position/plan is open on the pair
+        </p>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input
+          type="password"
+          inputMode="numeric"
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          placeholder="Trade PIN"
+          className="w-32 rounded-lg border border-line-2 bg-panel px-3 py-2 text-sm text-fg outline-none focus:border-gold"
+        />
+        {enabled ? (
+          <button
+            onClick={() => void toggle(false)}
+            disabled={busy}
+            className="inline-flex items-center gap-2 rounded-lg border border-bad/50 bg-bad/10 px-4 py-2 text-sm font-semibold text-bad hover:opacity-80 disabled:opacity-50"
+          >
+            <OctagonX className="h-4 w-4" />
+            {busy ? 'Stopping…' : 'STOP auto-trader (kill switch)'}
+          </button>
+        ) : (
+          <button
+            onClick={() => void toggle(true)}
+            disabled={busy}
+            className="inline-flex items-center gap-2 rounded-lg bg-gold px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
+          >
+            <Play className="h-4 w-4" />
+            {busy ? 'Starting…' : 'Enable auto-trader (demo)'}
+          </button>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Stopping it does not close open trades — use Close / Lock profit below for those. Every auto order is written
+        to the audit trail (Recent confirmed orders) with “AUTO” in its detail.
+      </p>
+      {error && <p className="mt-2 text-xs text-bad">{error}</p>}
+    </Card>
+  );
+}
