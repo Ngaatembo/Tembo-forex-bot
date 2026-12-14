@@ -855,15 +855,31 @@ async def demo_trade_close(payload: dict) -> dict:
     elif payload.get("symbol"):
         sym = str(payload["symbol"]).replace("/", "").upper()
         targets = [p for p in positions if p["symbol"] == sym]
+    elif payload.get("all_profit"):
+        targets = [p for p in positions if float(p.get("profit") or 0) > 0]
+    elif payload.get("all_loss"):
+        targets = [p for p in positions if float(p.get("profit") or 0) < 0]
     elif payload.get("all"):
         targets = positions
     else:
-        raise HTTPException(status_code=400, detail="Provide a ticket, a symbol, or all=true.")
+        raise HTTPException(status_code=400, detail="Provide a ticket, a symbol, all=true, all_profit=true, or all_loss=true.")
 
+    fraction = payload.get("fraction")
     closed, failed = [], []
     for p in targets:
         try:
-            res = await _bridge_post("/close", {"ticket": int(p["ticket"])})
+            close_payload: dict = {"ticket": int(p["ticket"])}
+            if fraction:
+                contract = await _bridge_get("/symbol", {"symbol": p["symbol"]})
+                step = float(contract.get("volume_step") or 0.01)
+                import math as _math
+                vol = _math.floor(float(p["volume"]) * float(fraction) / step) * step
+                vol = round(vol, 2)
+                if vol < float(contract.get("volume_min") or 0.01):
+                    # Remainder would be dust: treat take-% as close-all.
+                    vol = float(p["volume"])
+                close_payload["volume"] = vol
+            res = await _bridge_post("/close", close_payload)
             if res.get("success"):
                 closed.append({"ticket": p["ticket"], "symbol": p["symbol"],
                                "profit_at_close": p.get("profit")})
@@ -872,6 +888,80 @@ async def demo_trade_close(payload: dict) -> dict:
         except HTTPException as exc:
             failed.append({"ticket": p["ticket"], "detail": exc.detail})
     return {"closed": closed, "closed_count": len(closed), "failed": failed, "failed_count": len(failed)}
+
+
+@router.post("/trail")
+async def demo_trade_trail(payload: dict) -> dict:
+    """Lock in profit by trailing stops. The '+$16 became +$4' fix.
+
+    Rules (same ladder as the Trade Companion guidance):
+      below +1R  -> leave the stop alone (nothing earned yet)
+      +1R..+2R   -> move stop to breakeven (entry): worst case is scratch
+      beyond +2R -> lock (R-1)R: at +3R the stop locks +2R, and so on
+    The stop only ever moves in the trader's favour. Scope: ticket /
+    symbol / all (default: every open position with a stop).
+    R is measured against the original 1R distance, recovered from the
+    2R take-profit when present, else from the current stop distance.
+    """
+    _require_pin(payload)
+    body = await _bridge_get("/positions")
+    positions = body.get("positions", [])
+    if payload.get("ticket") is not None:
+        targets = [p for p in positions if int(p["ticket"]) == int(payload["ticket"])]
+    elif payload.get("symbol"):
+        sym = str(payload["symbol"]).replace("/", "").upper()
+        targets = [p for p in positions if p["symbol"] == sym]
+    else:
+        targets = positions
+
+    actions, skipped = [], []
+    for p in targets:
+        entry = float(p["price_open"])
+        current = float(p.get("price_current") or entry)
+        sl = float(p.get("stop_loss") or 0)
+        tp = float(p.get("take_profit") or 0)
+        is_buy = p.get("type") == "BUY"
+        if tp:
+            risk_dist = abs(tp - entry) / 2.0
+        elif sl:
+            risk_dist = abs(entry - sl)
+        else:
+            skipped.append({"ticket": p["ticket"], "detail": "No stop-loss or take-profit to trail from — protect it first."})
+            continue
+        if risk_dist <= 0:
+            skipped.append({"ticket": p["ticket"], "detail": "Cannot measure the original risk distance."})
+            continue
+        move = (current - entry) if is_buy else (entry - current)
+        r_value = round(move / risk_dist, 2)
+        if r_value < 1.0:
+            skipped.append({"ticket": p["ticket"],
+                            "detail": f"At {r_value:+.2f}R — below +1R, nothing to lock yet."})
+            continue
+        lock_r = 0.0 if r_value < 2.0 else min(r_value - 1.0, 3.0)
+        digits = _digits_for(p["symbol"])
+        new_sl = round(entry + lock_r * risk_dist, digits) if is_buy else round(entry - lock_r * risk_dist, digits)
+        already_better = (is_buy and sl and new_sl <= sl) or (not is_buy and sl and new_sl >= sl)
+        if already_better:
+            skipped.append({"ticket": p["ticket"],
+                            "detail": f"At {r_value:+.2f}R the stop already locks as much as this rule allows."})
+            continue
+        try:
+            res = await _bridge_post("/modify", {"ticket": int(p["ticket"]), "stop_loss": new_sl})
+            if res.get("success"):
+                locked_usd = lock_r * risk_dist
+                actions.append({
+                    "ticket": p["ticket"], "symbol": p["symbol"], "type": p["type"],
+                    "r_multiple": r_value, "old_stop": sl, "new_stop": new_sl,
+                    "take_profit": tp,
+                    "detail": (f"{p['symbol']} {p['type']} at {r_value:+.2f}R: stop moved "
+                               f"{sl or '—'} → {new_sl} (locks {lock_r:g}R)."),
+                })
+            else:
+                skipped.append({"ticket": p["ticket"],
+                                "detail": f"MT5 refused (retcode {res.get('retcode')}): {res.get('comment')}"})
+        except HTTPException as exc:
+            skipped.append({"ticket": p["ticket"], "detail": str(exc.detail)})
+    return {"actions": actions, "trailed_count": len(actions), "skipped": skipped, "skipped_count": len(skipped)}
 
 
 @router.get("/orders")

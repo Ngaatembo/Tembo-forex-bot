@@ -55,12 +55,22 @@ const btn =
  * the selected instrument, so the button only ever appears when there is
  * something to place. Demo account only, owner PIN required.
  */
-export default function SignalTradeCard({ instrument }: { instrument: string }) {
+export default function SignalTradeCard({
+  instrument,
+  pin: sharedPin,
+  onPinChange,
+}: {
+  instrument: string;
+  pin?: string;
+  onPinChange?: (v: string) => void;
+}) {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filled, setFilled] = useState<ConfirmResult | null>(null);
-  const [pin, setPin] = useState('');
+  const [localPin, setLocalPin] = useState('');
+  const pin = sharedPin ?? localPin;
+  const setPin = onPinChange ?? setLocalPin;
   const [qty, setQty] = useState(1);
 
   const load = useCallback(async () => {

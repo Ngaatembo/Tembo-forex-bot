@@ -85,6 +85,7 @@ interface ForwardStatus {
 export default function BotBriefing({ go }: { go: (r: string) => void }) {
   const [instrument, setInstrument] = useState<string>('USD/JPY');
   const [riskPct, setRiskPct] = useState('1');
+  const [tradePin, setTradePin] = useState('');
   const [data, setData] = useState<Briefing | null>(null);
   const [forward, setForward] = useState<ForwardStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -163,11 +164,11 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
             )}
           </section>
 
-          <SignalTradeCard instrument={instrument} />
+          <SignalTradeCard instrument={instrument} pin={tradePin} onPinChange={setTradePin} />
 
-          <OpenPositionsCard />
+          <OpenPositionsCard pin={tradePin} onPinChange={setTradePin} />
 
-          <DemoTradeCard />
+          <DemoTradeCard pin={tradePin} onPinChange={setTradePin} />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <Card title="Market analysis (H1)" subtitle="Completed candles only">

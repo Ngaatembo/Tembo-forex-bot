@@ -275,6 +275,7 @@ class OrderRequest(BaseModel):
 class CloseRequest(BaseModel):
     ticket: int | None = None
     symbol: str | None = None
+    volume: float | None = None  # partial close: less than the position volume
 
 
 class ModifyRequest(BaseModel):
@@ -432,10 +433,19 @@ def close_position(body: CloseRequest) -> dict:
         raise HTTPException(status_code=503, detail=f"No tick for {position.symbol}.")
 
     closing_buy = int(position.type) == 1  # closing a SELL is a BUY
+    close_volume = float(position.volume)
+    if body.volume is not None:
+        close_volume = min(float(body.volume), float(position.volume))
+        info = mt5.symbol_info(position.symbol)
+        if info is not None and float(info.volume_step) > 0:
+            step = float(info.volume_step)
+            close_volume = round(close_volume / step) * step
+        if close_volume < float(info.volume_min if info else 0.01):
+            raise HTTPException(status_code=400, detail="Partial-close volume below the symbol minimum.")
     request = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": position.symbol,
-        "volume": float(position.volume),
+        "volume": close_volume,
         "type": mt5.ORDER_TYPE_BUY if closing_buy else mt5.ORDER_TYPE_SELL,
         "position": int(position.ticket),
         "price": float(tick.ask) if closing_buy else float(tick.bid),

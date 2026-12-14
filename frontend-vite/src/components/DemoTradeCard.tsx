@@ -73,13 +73,21 @@ interface OrderRow {
 const btn =
   'inline-flex items-center gap-1.5 rounded-lg border border-line-2 bg-panel px-3 py-1.5 text-xs font-medium text-muted hover:text-fg';
 
-export default function DemoTradeCard() {
+export default function DemoTradeCard({
+  pin: sharedPin,
+  onPinChange,
+}: {
+  pin?: string;
+  onPinChange?: (v: string) => void;
+} = {}) {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filled, setFilled] = useState<ConfirmResult | null>(null);
-  const [pin, setPin] = useState('');
+  const [localPin, setLocalPin] = useState('');
+  const pin = sharedPin ?? localPin;
+  const setPin = onPinChange ?? setLocalPin;
 
   const load = useCallback(async () => {
     try {
