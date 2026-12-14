@@ -24,6 +24,7 @@ import hmac
 import json
 import math
 import time
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -894,6 +895,38 @@ async def demo_trade_close(payload: dict) -> dict:
             if res.get("success"):
                 closed.append({"ticket": p["ticket"], "symbol": p["symbol"],
                                "profit_at_close": p.get("profit")})
+                # If this was the last slice of the position, close its guide
+                # plan too — a phantom OPEN plan blocks new signals/auto-trades.
+                remaining = [q for q in positions
+                             if q["symbol"] == p["symbol"] and q["type"] == p["type"]
+                             and int(q["ticket"]) != int(p["ticket"])]
+                partial = close_payload.get("volume") is not None and not payload.get("all")
+                if not remaining and not partial:
+                    from sqlalchemy import select
+
+                    from app.companion.engine import r_multiple as _r_multiple
+                    from app.database.models import TradeCompanionPlan
+                    from app.database.session import AsyncSessionLocal
+
+                    async with AsyncSessionLocal() as db:
+                        plan = (
+                            await db.execute(
+                                select(TradeCompanionPlan).where(
+                                    TradeCompanionPlan.status == "OPEN",
+                                    TradeCompanionPlan.instrument == p["symbol"].replace("USDJPY", "USD/JPY").replace("EURUSD", "EUR/USD").replace("GBPUSD", "GBP/USD").replace("XAUUSD", "XAU/USD"),
+                                    TradeCompanionPlan.direction == p["type"],
+                                )
+                            )
+                        ).scalars().first()
+                        if plan is not None:
+                            exit_price = float(p.get("price_current") or plan.entry_price)
+                            plan.exit_price = exit_price
+                            plan.r_multiple = _r_multiple(plan.direction, float(plan.entry_price),
+                                                          float(plan.stop_loss), exit_price)
+                            plan.status = "CLOSED"
+                            plan.exit_reason = "Position closed via Bot close button"
+                            plan.closed_at = datetime.now(timezone.utc)
+                            await db.commit()
             else:
                 failed.append({"ticket": p["ticket"], "detail": f"retcode {res.get('retcode')}: {res.get('comment')}"})
         except HTTPException as exc:
