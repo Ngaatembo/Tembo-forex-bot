@@ -222,3 +222,111 @@ export interface Baseline {
     max_drawdown_percent: number;
   };
 }
+
+export interface ValidatedConfig {
+  config_id: string;
+  candidate_id: string;
+  instrument: string;
+  timeframe: string;
+  strategy_family: string;
+  parameters: Record<string, unknown>;
+  exit_config_summary: Record<string, unknown>;
+  cost_assumptions: Record<string, unknown>;
+  evidence_period_start: string;
+  evidence_period_end: string;
+  gate_status: string;
+  verdict: string;
+  statistical_level: string;
+  regime_evidence: Record<string, number>;
+  created_at: string;
+}
+
+export interface LiveSelectionRow {
+  instrument: string;
+  timeframe: string;
+  status: string;
+  selected_config: ValidatedConfig | null;
+  reason: string;
+  research_recommendation: string | null;
+  considered: { config_id: string; gate_status: string; reason: string }[];
+}
+
+export interface RegistryGroup {
+  name: string;
+  trial_count: number;
+  verdict_counts: Record<string, number>;
+  failed_count: number;
+  promising_count: number;
+  pending_count: number;
+  instruments: string[];
+  last_recorded_at: string | null;
+}
+
+export interface CompactTrial {
+  trial_id: string | null;
+  experiment: string | null;
+  instrument: string | null;
+  timeframe: string | null;
+  family: string | null;
+  params: Record<string, unknown>;
+  verdict: string | null;
+  gate_status_at_creation: string | null;
+  recorded_at: string | null;
+  metrics: {
+    trades: number | null;
+    profit_factor: number | null;
+    mean_r: number | null;
+    max_equity_dd: number | null;
+  };
+  deflated_sharpe: number | null;
+}
+
+export interface ResearchOverview {
+  generated_at: string;
+  mode: {
+    read_only: boolean;
+    live_execution_enabled: boolean;
+    demo_execution_enabled: boolean;
+    demo_instrument: string;
+    demo_config_id: string;
+  };
+  totals: {
+    registered_trials: number;
+    validated_configs: number;
+    promising_configs: number;
+    paper_candidate_configs: number;
+    rejected_configs: number;
+    wave4_trials: number;
+    wave4_passed: number;
+  };
+  live_selection: LiveSelectionRow[];
+  configs: ValidatedConfig[];
+  registry: {
+    total_trials: number;
+    verdict_counts: Record<string, number>;
+    gate_status_counts: Record<string, number>;
+    by_experiment: RegistryGroup[];
+    by_family: RegistryGroup[];
+    by_instrument: { instrument: string; trial_count: number }[];
+    trials: CompactTrial[];
+  };
+  wave4: {
+    available: boolean;
+    experiment?: string;
+    generated_at?: string;
+    total_trials?: number;
+    passed_all_gates?: number;
+    gates?: Record<string, string>;
+    note?: string;
+    families?: {
+      family: string;
+      trials: number;
+      passed: number;
+      best_profit_factor: number | null;
+      best_deflated_sharpe: number | null;
+      best_max_equity_dd: number | null;
+      best_mean_r: number | null;
+    }[];
+  };
+  methodology: string;
+}

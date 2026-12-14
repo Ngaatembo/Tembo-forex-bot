@@ -5,6 +5,7 @@ import type { ApiError } from '../lib/api';
 import { humanize, money, price } from '../lib/format';
 import { Card, Empty, ErrorBlock, KV, PageHeader, Pill, Segmented } from '../components/ui';
 import DemoTradeCard from '../components/DemoTradeCard';
+import SignalTradeCard from '../components/SignalTradeCard';
 import type { Tone } from '../lib/format';
 
 interface Donchian {
@@ -161,6 +162,8 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
             )}
           </section>
 
+          <SignalTradeCard instrument={instrument} />
+
           <DemoTradeCard />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -213,7 +216,10 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
                       <KV k="Suggested target (2R)" v={<span className="num text-up">{price(data.risk_plan.suggested_target_2r, instrument)}</span>} />
                     </>
                   )}
-                  <p className="mt-2 text-[11px] leading-relaxed text-muted">Confirm the lot size in MT5 before sending — Tembo sizes, you execute.</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                    Placing it yourself? Use exactly this entry, stop and target in MT5. Or press the demo-confirm
+                    button above and Tembo sends it with the stop/target attached — demo account only.
+                  </p>
                   {data.decision === 'SIGNAL_READY' && data.signal && data.risk_plan.suggested_stop != null && (
                     <button
                       onClick={async () => {

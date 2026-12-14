@@ -382,6 +382,267 @@ async def demo_trade_confirm(payload: dict) -> dict:
     }
 
 
+BRIEFING_INSTRUMENTS = {"EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD"}
+
+
+async def _briefing_signal(instrument: str) -> dict | None:
+    """Current Bot-briefing signal for one instrument, or None if not ready."""
+    from app.api.routes.bot import briefing
+
+    result = await briefing(instrument=instrument, timeframe="h1", risk_pct=1.0, account_equity=None)
+    if result.get("decision") != "SIGNAL_READY" or not result.get("signal"):
+        return result
+    return result
+
+
+async def _build_briefing_proposal(instrument: str) -> dict:
+    settings = get_settings()
+    if not settings.enable_demo_execution:
+        return {"available": False, "instrument": instrument,
+                "reason": "Demo execution is switched off (ENABLE_DEMO_EXECUTION)."}
+    instrument = instrument.upper()
+    if instrument not in BRIEFING_INSTRUMENTS:
+        return {"available": False, "instrument": instrument,
+                "reason": f"Demo-confirm is not enabled for {instrument}. Use one of {sorted(BRIEFING_INSTRUMENTS)}."}
+
+    briefing_result = await _briefing_signal(instrument)
+    if not briefing_result or briefing_result.get("decision") != "SIGNAL_READY":
+        return {
+            "available": False,
+            "instrument": instrument,
+            "reason": (briefing_result or {}).get("decision_reason") or "No Bot-briefing signal right now.",
+            "strategy": (briefing_result or {}).get("strategy"),
+        }
+
+    direction = briefing_result["signal"]
+    plan = briefing_result.get("risk_plan") or {}
+    entry = plan.get("suggested_entry")
+    stop = plan.get("suggested_stop")
+    target = plan.get("suggested_target_2r")
+    if entry is None or stop is None:
+        return {"available": False, "instrument": instrument,
+                "reason": "Signal fired but Tembo could not compute entry/stop from live MT5 equity."}
+
+    account = await _bridge_get("/account")
+    if account.get("trade_mode") != "DEMO":
+        raise HTTPException(status_code=403, detail="Refusing to trade: MT5 account is not a DEMO account.")
+
+    contract = await _bridge_get("/symbol", {"symbol": instrument.replace("/", "")})
+    positions = await _bridge_get("/positions")
+    if any(p.get("symbol") == contract["symbol"] for p in positions.get("positions", [])):
+        return {"available": False, "instrument": instrument,
+                "reason": "A position on this symbol is already open. Close it before confirming another."}
+
+    balance = float(account["balance"])
+    risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    stop_distance = abs(float(entry) - float(stop))
+    if stop_distance <= 0:
+        return {"available": False, "instrument": instrument, "reason": "Stop distance is zero; refusing to size."}
+
+    tick_size = float(contract["tick_size"]) or float(contract["point"])
+    tick_value = float(contract["tick_value"])
+    if tick_size <= 0 or tick_value <= 0:
+        return {"available": False, "instrument": instrument, "reason": "MT5 returned no usable tick value."}
+
+    loss_per_lot = (stop_distance / tick_size) * tick_value
+    raw_lots = risk_usd / loss_per_lot if loss_per_lot > 0 else 0.0
+    lots = _round_step(raw_lots, float(contract["volume_step"]))
+    lots = min(lots, float(settings.demo_execution_max_lots), float(contract["volume_max"]))
+    if lots < float(contract["volume_min"]):
+        return {"available": False, "instrument": instrument,
+                "reason": (f"Stop is too wide for this balance: {lots:.2f} lots is below the "
+                           f"{contract['volume_min']} lot minimum.")}
+
+    strategy_name = briefing_result.get("strategy") or "bot_briefing"
+    payload = {
+        "instrument": instrument,
+        "mt5_symbol": contract["symbol"],
+        "direction": direction,
+        "volume": round(lots, 2),
+        "entry": float(entry),
+        "stop_loss": float(stop),
+        "take_profit": float(target) if target is not None else None,
+        "login": int(account["login"]),
+        "source": "bot_briefing",
+        "strategy": strategy_name,
+        "expires_at": int(time.time()) + TOKEN_TTL_SECONDS,
+    }
+    evidence_note = (
+        "Bot-briefing signal. Donchian 24/12+EMA200 was clean-room retested on XAU/USD "
+        "(PF 1.49R) and is forward-testing on XAU only; on other symbols this is a demo "
+        "observation, not a validated edge."
+        if strategy_name.startswith("donchian") and instrument != "XAU/USD"
+        else "Bot-briefing signal with computed stop/target from live ATR and MT5 equity."
+    )
+    return {
+        "available": True,
+        "instrument": instrument,
+        "mt5_symbol": contract["symbol"],
+        "direction": direction,
+        "volume": round(lots, 2),
+        "entry": float(entry),
+        "stop_loss": float(stop),
+        "take_profit": float(target) if target is not None else None,
+        "risk_usd": round(lots * loss_per_lot, 2),
+        "risk_pct": settings.demo_execution_risk_pct,
+        "stop_distance": round(stop_distance, 6),
+        "account": {
+            "login": int(account["login"]), "server": account.get("server"),
+            "balance": balance, "equity": account.get("equity"),
+            "currency": account.get("currency"), "trade_mode": account.get("trade_mode"),
+        },
+        "strategy": {
+            "config_id": strategy_name,
+            "name": strategy_name,
+            "reason": briefing_result.get("decision_reason"),
+            "evidence_note": evidence_note,
+        },
+        "expires_in_seconds": TOKEN_TTL_SECONDS,
+        "token": _sign(payload),
+    }
+
+
+@router.get("/briefing-proposal")
+async def demo_briefing_proposal(instrument: str = "USD/JPY") -> dict:
+    return await _build_briefing_proposal(instrument)
+
+
+@router.post("/briefing-confirm")
+async def demo_briefing_confirm(payload: dict) -> dict:
+    settings = get_settings()
+    if not settings.enable_demo_execution:
+        raise HTTPException(status_code=403, detail="Demo execution is switched off.")
+    if not settings.demo_execution_pin:
+        raise HTTPException(status_code=403, detail="DEMO_EXECUTION_PIN is not set, so no order can be confirmed.")
+    if not hmac.compare_digest(str(payload.get("pin", "")), settings.demo_execution_pin):
+        raise HTTPException(status_code=403, detail="Wrong trade PIN.")
+
+    signed = _verify(str(payload.get("token", "")).strip())
+    if signed.get("source") != "bot_briefing":
+        raise HTTPException(status_code=400, detail="This token is not a Bot-briefing proposal. Refresh and confirm again.")
+
+    briefing_result = await _briefing_signal(signed["instrument"])
+    if not briefing_result or briefing_result.get("decision") != "SIGNAL_READY" or briefing_result.get("signal") != signed["direction"]:
+        raise HTTPException(status_code=409, detail="Tembo's signal changed since the proposal was shown. Confirm a fresh one.")
+
+    account = await _bridge_get("/account")
+    if account.get("trade_mode") != "DEMO":
+        raise HTTPException(status_code=403, detail="Refusing to trade: MT5 account is not DEMO.")
+    if int(account["login"]) != int(signed["login"]):
+        raise HTTPException(status_code=409, detail="The MT5 account changed since the proposal was shown.")
+
+    stop = float(signed["stop_loss"])
+    target = signed.get("take_profit")
+    target = float(target) if target is not None else None
+    result = await _bridge_post(
+        "/order",
+        {
+            "symbol": signed["mt5_symbol"],
+            "direction": signed["direction"],
+            "volume": float(signed["volume"]),
+            "stop_loss": stop,
+            "take_profit": target,
+            "comment": "TEMBO demo",
+        },
+    )
+
+    from app.database.models import DemoOrder, TradeCompanionPlan
+    from app.database.session import AsyncSessionLocal
+
+    fill_price = result.get("price") or signed["entry"]
+    companion_id = None
+    companion_note = None
+    async with AsyncSessionLocal() as db:
+        row = DemoOrder(
+            status="FILLED" if result.get("success") else "REJECTED",
+            instrument=signed["instrument"],
+            timeframe="h1",
+            direction=signed["direction"],
+            volume=float(signed["volume"]),
+            entry_price=float(fill_price),
+            stop_loss=stop,
+            take_profit=target,
+            risk_usd=None,
+            account_login=int(account["login"]),
+            account_balance=float(account["balance"]),
+            ticket=result.get("order"),
+            fill_price=result.get("price"),
+            retcode=result.get("retcode"),
+            detail=result.get("comment"),
+            bridge_response=result,
+        )
+        db.add(row)
+        await db.commit()
+        await db.refresh(row)
+        order_id = str(row.id)
+
+        # Guide the filled trade: a companion plan gives live HOLD/PROTECT/EXIT
+        # evaluation (in R) on the Bot and Companion pages.
+        if result.get("success"):
+            from sqlalchemy import select
+
+            from app.companion.engine import validate_plan
+
+            errors = validate_plan(signed["direction"], float(fill_price), stop, target,
+                                   float(settings.demo_execution_risk_pct))
+            existing = (
+                await db.execute(
+                    select(TradeCompanionPlan).where(
+                        TradeCompanionPlan.status == "OPEN",
+                        TradeCompanionPlan.instrument == signed["instrument"],
+                        TradeCompanionPlan.direction == signed["direction"],
+                    )
+                )
+            ).scalars().first()
+            if errors:
+                companion_note = "Fill price moved outside the planned stop/target, so no companion plan was created: " + "; ".join(errors)
+            elif existing is not None:
+                companion_id = str(existing.id)
+                companion_note = "An open companion plan already guides this trade."
+            else:
+                plan_row = TradeCompanionPlan(
+                    instrument=signed["instrument"],
+                    timeframe="h1",
+                    direction=signed["direction"],
+                    entry_price=float(fill_price),
+                    stop_loss=stop,
+                    take_profit=target,
+                    risk_pct=float(settings.demo_execution_risk_pct),
+                    thesis=f"Bot briefing {signed.get('strategy') or ''} demo-confirm, ticket {result.get('order')}",
+                    status="OPEN",
+                )
+                db.add(plan_row)
+                await db.commit()
+                await db.refresh(plan_row)
+                companion_id = str(plan_row.id)
+
+    if not result.get("success"):
+        raise HTTPException(
+            status_code=502,
+            detail=(f"MT5 rejected the order (retcode {result.get('retcode')}: "
+                    f"{result.get('comment')}). Nothing was opened."),
+        )
+
+    return {
+        "status": "FILLED",
+        "order_id": order_id,
+        "ticket": result.get("order"),
+        "fill_price": result.get("price"),
+        "volume": result.get("volume"),
+        "direction": signed["direction"],
+        "instrument": signed["instrument"],
+        "stop_loss": stop,
+        "take_profit": target,
+        "companion_plan_id": companion_id,
+        "companion_note": companion_note,
+        "account": {
+            "login": int(account["login"]),
+            "trade_mode": account.get("trade_mode"),
+            "balance": float(account["balance"]),
+        },
+    }
+
+
 @router.get("/orders")
 async def demo_trade_orders(limit: int = 20) -> dict:
     from sqlalchemy import select

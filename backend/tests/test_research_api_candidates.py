@@ -41,6 +41,29 @@ def test_families_endpoint_reflects_real_saturation():
     assert families["breakout"]["saturation_status"] == "SATURATED"
 
 
+def test_overview_endpoint_serves_live_registries():
+    """The Research page's live sections read /research/overview: the full
+    config registry, the trial registry count and the Wave 4 summary must
+    agree with the on-disk artifacts, not a frontend snapshot."""
+    resp = client.get("/research/overview")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["mode"]["read_only"] is True
+    assert body["totals"]["validated_configs"] == 12
+    assert body["totals"]["promising_configs"] == 4
+    assert body["totals"]["paper_candidate_configs"] == 0
+    assert body["totals"]["registered_trials"] >= 146
+    assert body["totals"]["wave4_trials"] == 46
+    assert body["totals"]["wave4_passed"] == 0
+    instruments = {row["instrument"] for row in body["live_selection"]}
+    assert instruments == {"EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD"}
+    usdjpy = next(r for r in body["live_selection"] if r["instrument"] == "USD/JPY")
+    assert usdjpy["selected_config"]["config_id"] == "vsc_exp4_usdjpy_h1_breakout_55"
+    gbp = next(r for r in body["live_selection"] if r["instrument"] == "GBP/USD")
+    assert gbp["status"] == "NO_VALIDATED_EDGE"
+    assert gbp["selected_config"] is None
+
+
 def test_all_research_routes_are_get_only():
     """Structural proof, not just convention — matches the existing
     test_research_security_boundary.py pattern for this router."""

@@ -307,7 +307,8 @@ async def briefing(
     elif strategy_signal and risk_plan:
         decision = "SIGNAL_READY"
         reason = (f"{strategy_name} fired {strategy_signal} on the last completed {timeframe} candle. "
-                  f"Risk plan computed from {equity_source}. You confirm and place it in MT5 — Tembo never sends orders.")
+                  f"Risk plan computed from {equity_source}. Press Confirm below (demo account, trade PIN) "
+                  "and Tembo sends the order with stop + target attached — or place it yourself in MT5.")
     elif strategy_signal:
         decision, reason = "NO_TRADE", f"{strategy_name} fired {strategy_signal}, but risk cannot be sized (connect MT5 for live equity)."
     else:
@@ -344,5 +345,13 @@ async def briefing(
                 "open_positions_this_symbol": mt5_open},
         "mt5_guard": guard_issues,
         "companion": companion,
-        "execution": {"enabled": False, "note": "Controlled decisions only. Tembo never places/modifies/closes orders."},
+        "execution": {
+            "enabled": bool(get_settings().enable_demo_execution),
+            "note": (
+                "Demo-confirm on: only after you press Confirm + enter the trade PIN, and only on a DEMO "
+                "account. Real money stays off."
+                if get_settings().enable_demo_execution
+                else "Controlled decisions only. Demo execution is switched off."
+            ),
+        },
     }
