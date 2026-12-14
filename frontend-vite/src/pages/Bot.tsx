@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bot, RefreshCw } from 'lucide-react';
 import { apiGet, apiPost } from '../lib/api';
 import type { ApiError } from '../lib/api';
-import { INSTRUMENTS, humanize, money, price } from '../lib/format';
+import { humanize, money, price } from '../lib/format';
 import { Card, Empty, ErrorBlock, KV, PageHeader, Pill, Segmented } from '../components/ui';
 import DemoTradeCard from '../components/DemoTradeCard';
 import type { Tone } from '../lib/format';
@@ -81,7 +81,7 @@ interface ForwardStatus {
 }
 
 export default function BotBriefing({ go }: { go: (r: string) => void }) {
-  const [instrument, setInstrument] = useState<string>('XAU/USD');
+  const [instrument, setInstrument] = useState<string>('USD/JPY');
   const [riskPct, setRiskPct] = useState('1');
   const [data, setData] = useState<Briefing | null>(null);
   const [forward, setForward] = useState<ForwardStatus | null>(null);
@@ -133,7 +133,11 @@ export default function BotBriefing({ go }: { go: (r: string) => void }) {
         real money stays switched off.
       </PageHeader>
 
-      <Segmented options={INSTRUMENTS} value={instrument} onChange={(v) => setInstrument(v)} />
+      <Segmented
+        options={['USD/JPY', 'EUR/USD', 'GBP/USD', 'XAU/USD']}
+        value={instrument}
+        onChange={(v) => setInstrument(v)}
+      />
 
       {error && !data ? (
         <div className="mt-4"><ErrorBlock error={error} onRetry={() => void load()} /></div>

@@ -5,11 +5,23 @@ import type { ApiError } from '../lib/api';
 import { money, price } from '../lib/format';
 import { Card, KV, Pill } from '../components/ui';
 
+interface Watch {
+  lookback: number;
+  channel_high: number;
+  channel_low: number;
+  current_price: number;
+  distance_to_high: number;
+  distance_to_low: number;
+  position: 'above' | 'below' | 'inside';
+  next_close_utc: string;
+}
+
 interface Proposal {
   available: boolean;
   instrument?: string;
   mt5_symbol?: string;
   reason?: string;
+  watch?: Watch | null;
   direction?: 'BUY' | 'SELL';
   volume?: number;
   entry?: number;
@@ -141,10 +153,36 @@ export default function DemoTradeCard() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
             <span>{proposal.reason || 'No trade to propose right now.'}</span>
           </div>
-          <p className="mt-2 text-xs text-muted">
-            The USD/JPY H1 breakout only fires when price closes outside its 55-bar channel. Until then
-            there is nothing to confirm — Tembo does not invent an entry.
-          </p>
+          {proposal.watch && (
+            <div className="mt-3 rounded-xl border border-line bg-app/40 p-3">
+              <p className="text-xs font-medium text-fg">
+                {proposal.instrument} · watching the {proposal.watch.lookback}-bar channel
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
+                <KV k="Now" v={<span className="num">{price(proposal.watch.current_price, proposal.instrument)}</span>} />
+                <KV k="Break-up level" v={<span className="num text-good">{price(proposal.watch.channel_high, proposal.instrument)}</span>} />
+                <KV k="Break-down level" v={<span className="num text-bad">{price(proposal.watch.channel_low, proposal.instrument)}</span>} />
+                <KV
+                  k="Nearest trigger"
+                  v={
+                    <span className="num">
+                      {proposal.watch.distance_to_high <= proposal.watch.distance_to_low
+                        ? `${price(proposal.watch.distance_to_high, proposal.instrument)} below buy level`
+                        : `${price(proposal.watch.distance_to_low, proposal.instrument)} above sell level`}
+                    </span>
+                  }
+                />
+              </div>
+              <p className="mt-2 text-xs text-muted">
+                Tembo checks at the next H1 close ({new Date(proposal.watch.next_close_utc).toLocaleTimeString()}).
+                A <span className="text-fg">buy</span> needs that candle to close above{' '}
+                {price(proposal.watch.channel_high, proposal.instrument)}; a <span className="text-fg">sell</span> needs a
+                close below {price(proposal.watch.channel_low, proposal.instrument)}. Right now price is{' '}
+                {proposal.watch.position === 'inside' ? 'inside the channel' : `${proposal.watch.position} it`}, so there
+                is nothing to confirm.
+              </p>
+            </div>
+          )}
         </div>
       ) : (
         <div>

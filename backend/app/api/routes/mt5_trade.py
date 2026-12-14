@@ -104,6 +104,52 @@ def _round_step(value: float, step: float) -> float:
     return math.floor(value / step + 1e-9) * step
 
 
+async def _breakout_watch(instrument: str, lookback: int = 55) -> dict | None:
+    """What the next H1 close would have to do to fire the breakout.
+
+    Mirrors the strategy: the forming candle is compared with the high/low of
+    the `lookback` completed candles before it. Purely explanatory; never an
+    order signal.
+    """
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        from app.data_engine.market_data import get_market_data_provider
+        from app.data_engine.normalizer import normalize_candles
+
+        provider = get_market_data_provider(get_settings().market_data_provider, instrument)
+        raw = normalize_candles(await provider.get_candles(instrument, "h1", limit=300))
+        now = datetime.now(timezone.utc)
+        done = [c for c in raw if c.timestamp + timedelta(hours=1) <= now]
+        if len(done) < lookback:
+            return None
+        window = done[-lookback:]
+        channel_high = max(c.high for c in window)
+        channel_low = min(c.low for c in window)
+        try:
+            current = float(await provider.get_current_price(instrument))
+        except Exception:
+            current = float(done[-1].close)
+        if current > channel_high:
+            position = "above"
+        elif current < channel_low:
+            position = "below"
+        else:
+            position = "inside"
+        return {
+            "lookback": lookback,
+            "channel_high": round(channel_high, 5),
+            "channel_low": round(channel_low, 5),
+            "current_price": round(current, 5),
+            "distance_to_high": round(channel_high - current, 5),
+            "distance_to_low": round(current - channel_low, 5),
+            "position": position,
+            "next_close_utc": (done[-1].timestamp + timedelta(hours=2)).isoformat(),
+        }
+    except Exception:
+        return None
+
+
 async def _build_proposal() -> dict:
     settings = get_settings()
     if not settings.enable_demo_execution:
@@ -114,12 +160,14 @@ async def _build_proposal() -> dict:
 
     decision = await live_decision(instrument=instrument, timeframe="h1")
     if decision.get("decision") not in {"BUY", "SELL"}:
+        watch = await _breakout_watch(instrument)
         return {
             "available": False,
             "instrument": instrument,
             "reason": decision.get("decision_reason")
             or decision.get("message")
             or "No signal on the last completed candle.",
+            "watch": watch,
             "context": {
                 "regime": (decision.get("market_analysis") or {}).get("regime"),
                 "current_price": decision.get("current_price"),
@@ -223,6 +271,7 @@ async def _build_proposal() -> dict:
             "reason": decision.get("decision_reason") or (decision.get("strategy") or {}).get("reason"),
         },
         "expires_in_seconds": TOKEN_TTL_SECONDS,
+        "watch": await _breakout_watch(instrument),
         "token": _sign(payload),
     }
 
