@@ -88,7 +88,7 @@ export default function AutoTradeCard({
   return (
     <Card
       title="Auto-trader — Tembo works while you watch"
-      subtitle="When ON, Tembo checks every minute and places one demo order per fresh USD/JPY signal itself — you oversee, it executes. Demo account only."
+      subtitle="When ON, Tembo checks every minute and places demo orders itself on fresh signals across its tracked pairs — you oversee, it executes. Demo account only."
       action={
         <button onClick={() => void load()} className={btn}>
           <RefreshCw className="h-3.5 w-3.5" /> Refresh

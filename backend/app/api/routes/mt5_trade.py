@@ -425,7 +425,7 @@ def _require_pin(payload: dict) -> None:
         raise HTTPException(status_code=403, detail="Wrong trade PIN.")
 
 
-async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
+async def _build_briefing_proposal(instrument: str, quantity: int = 1, bypass_primary_lock: bool = False) -> dict:
     settings = get_settings()
     if not settings.enable_demo_execution:
         return {"available": False, "instrument": instrument,
@@ -439,7 +439,7 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1) -> dict:
     # forward test has real statistics. Managing existing positions
     # (close/trail/protect) is unaffected.
     primary = settings.demo_execution_instrument.upper()
-    if instrument != primary:
+    if instrument != primary and not bypass_primary_lock:
         return {"available": False, "instrument": instrument, "primary_instrument": primary,
                 "reason": (f"Paused by the one-pair rule: new bot orders run on {primary} only "
                            "until the forward test has real statistics. You can still manage "
@@ -910,6 +910,10 @@ async def demo_trade_close(payload: dict) -> dict:
                     # Remainder would be dust: treat take-% as close-all.
                     vol = float(p["volume"])
                 close_payload["volume"] = vol
+            elif payload.get("volume"):
+                # Direct partial volume (auto-trader ladder pre-rounds it
+                # against the symbol step/minimum before calling).
+                close_payload["volume"] = float(payload["volume"])
             res = await _bridge_post("/close", close_payload)
             if res.get("success"):
                 closed.append({"ticket": p["ticket"], "symbol": p["symbol"],

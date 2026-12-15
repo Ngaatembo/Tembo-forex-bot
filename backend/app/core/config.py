@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     # same caps, DEMO-only, fully audited. Off by default.
     enable_demo_auto_trade: bool = False
     demo_auto_check_seconds: int = 60
+    # Auto-trader coverage: comma-separated instruments it may place on
+    # (each still under the per-direction 1% total-risk cap and freshness
+    # expiry). Manual one-click stays primary-pair only.
+    demo_auto_instruments: str = "USD/JPY"
+    demo_auto_quantity: int = 2
     # Extra gate on top of the family password: the confirm endpoint refuses
     # to place anything without this PIN. Family members can see the proposal
     # but cannot execute it. Empty = execution refuses to run at all.
