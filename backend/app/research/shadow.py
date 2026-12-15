@@ -46,6 +46,9 @@ BASE_COSTS = {
     "GBP/USD": (0.00015, 0.00003),
     "USD/JPY": (0.012, 0.003),
     "XAU/USD": (0.35, 0.05),
+    # Synthetic R_75 (price ~42k): assumed ~0.15% spread + slippage in price
+    # units — deliberately conservative until measured from live ticks.
+    "SYNTH:R_75": (65.0, 16.0),
 }
 TIMEFRAME_MINUTES = {"m15": 15, "h1": 60}
 WARMUP_CANDLES = 300
@@ -96,6 +99,17 @@ SETUPS: tuple[ShadowSetup, ...] = (
         role="shadow",
         why="Made money in both the 2025 and 2026 parts of the last 11 months, even at high costs, but lost on 2012-2022. Paper only.",
         baseline={"period": "Nov 2025-Sep 2026", "trades": 181, "win_rate": 0.42, "profit_factor": 1.349, "per_month": 16},
+    ),
+    ShadowSetup(
+        setup_id="synth_r75_h1_breakout_55",
+        label="Volatility 75 synthetic H1 breakout (55)",
+        instrument="SYNTH:R_75",
+        timeframe="h1",
+        family="breakout",
+        param=55,
+        role="shadow",
+        why="Paper-only evidence gathering (owner request 2026-12-15): no synthetic-index backtest exists in the registry, and volatility indices are RNG-generated random walks — breakout logic has no known edge there. This tracks whether any repeatable edge shows up before demo-contract trading is even considered. Costs are assumed (see BASE_COSTS).",
+        baseline={},
     ),
     ShadowSetup(
         setup_id="xauusd_m15_sma_10_50",
