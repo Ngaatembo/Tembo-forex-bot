@@ -169,9 +169,51 @@ async def auto_toggle(payload: dict) -> dict:
     return _status()
 
 
+async def _reconcile_plans(trade, settings) -> None:
+    """Close guide plans whose MT5 position no longer exists (closed by
+    broker SL/TP or manually in MT5). Phantom OPEN plans otherwise block
+    new signals via the heat cap and the auto-trader's guided-plan guard.
+    Runs before placement dedupe, every tick."""
+    try:
+        from sqlalchemy import select
+
+        from app.companion.engine import r_multiple as _r_multiple
+        from app.database.models import TradeCompanionPlan
+        from app.database.session import AsyncSessionLocal
+
+        sym_of = {"EUR/USD": "EURUSD", "GBP/USD": "GBPUSD", "USD/JPY": "USDJPY", "XAU/USD": "XAUUSD"}
+        pos_now = await trade._bridge_get("/positions")
+        open_keys = {(p.get("symbol"), p.get("type")) for p in pos_now.get("positions", [])}
+        async with AsyncSessionLocal() as db:
+            plans = (
+                await db.execute(select(TradeCompanionPlan).where(TradeCompanionPlan.status == "OPEN"))
+            ).scalars().all()
+            for plan in plans:
+                key = (sym_of.get(plan.instrument, plan.instrument.replace("/", "")), plan.direction)
+                if key in open_keys:
+                    continue
+                exit_price = float(plan.entry_price)
+                try:
+                    tick = await trade._bridge_get("/price", {"symbol": key[0]})
+                    exit_price = float(tick.get("bid") or tick.get("ask") or exit_price)
+                except Exception:
+                    pass
+                plan.exit_price = exit_price
+                plan.r_multiple = _r_multiple(plan.direction, float(plan.entry_price),
+                                               float(plan.stop_loss), exit_price)
+                plan.status = "CLOSED"
+                plan.exit_reason = "Reconciled: no matching MT5 position (closed by SL/TP or manually)"
+                plan.closed_at = datetime.now(timezone.utc)
+                _record(f"PLAN RECONCILED: closed stale guide for {plan.instrument} {plan.direction} (no open position).")
+            await db.commit()
+    except Exception:
+        logger.exception("Plan reconciliation failed; continuing.")
+
+
 async def _manage_positions(trade, settings, deals: list[dict]) -> None:
     """Auto-trail (via the shared endpoint logic), continuous partial
-    ladder, and time stop — bot-opened positions only."""
+    ladder, breakeven-after-partial protection, and time stop —
+    bot-opened positions only."""
     trail_details: list[str] = []
     try:
         trail_res = await trade.demo_trade_trail({"pin": settings.demo_execution_pin})
@@ -230,6 +272,27 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
                            f"{sym} {p['type']} ticket {ticket} at {r_now:+.2f}R. Rest keeps running.")
                     _record(msg)
                     await _notify("Tembo banked partial profit", msg, f"tembo-auto-partial-{ticket}-{out_counts.get(ticket, 0)}")
+                continue
+
+            # Breakeven-after-partial: once any slice is banked, the
+            # remainder's stop moves to entry (when still in profit) so a
+            # harvested winner can never round-trip into a full loss.
+            if out_counts.get(ticket, 0) > 0 and r_now > 0:
+                digits = 3 if sym.endswith("JPY") else 2 if sym.startswith("XAU") else 5
+                entry_r = round(float(p["price_open"]), digits)
+                cur_sl = float(p.get("stop_loss") or 0)
+                needs_be = (p["type"] == "BUY" and cur_sl < entry_r) or (p["type"] != "BUY" and (not cur_sl or cur_sl > entry_r))
+                if needs_be:
+                    try:
+                        res = await trade._bridge_post(
+                            "/modify", {"ticket": ticket, "stop_loss": entry_r})
+                        if res.get("success"):
+                            msg = (f"AUTO BREAKEVEN: partials already banked on {sym} {p['type']} "
+                                   f"ticket {ticket} — stop moved to entry {entry_r}, remainder now risk-free.")
+                            _record(msg)
+                            await _notify("Tembo protected the remainder", msg, f"tembo-auto-be-{ticket}")
+                    except Exception:
+                        logger.exception("Breakeven-after-partial failed for ticket %s.", ticket)
                 continue
 
             created = entry_times.get(ticket)
@@ -448,6 +511,8 @@ async def _tick() -> None:
         return
 
     # Profit management runs even during a halt: winners stay protected.
+    # Plan reconciliation first, so phantom guides never block placement.
+    await _reconcile_plans(trade, settings)
     await _manage_positions(trade, settings, deals)
 
     day_key = datetime.now(timezone.utc).date().isoformat()
