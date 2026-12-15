@@ -46,7 +46,13 @@ _state: dict = {
     "week_realized_usd": None,
     "weekly_halt": False,
     "_halt_notified_day": None,
+    "quantity_override": None,  # owner-chosen orders-per-signal (1 or 2)
 }
+
+
+def _effective_quantity() -> int:
+    raw = _state.get("quantity_override") or get_settings().demo_auto_quantity or 1
+    return max(1, min(int(raw), 2))
 
 # Continuous partial-take ladder: (R threshold, fraction of CURRENT volume).
 PARTIAL_LADDER = [(1.0, 0.25), (2.0, 0.5), (3.0, 0.5)]
@@ -54,12 +60,61 @@ TIME_STOP_HOURS = 12.0      # dead-trade exit: older than this...
 TIME_STOP_MAX_R = 0.3       # ...and below +0.3R -> close
 WEEKLY_LOSS_CAP_PCT = 3.0   # halt new auto trades for the week at -3% realized
 
+# Magic numbers: every auto position is tagged with its strategy so bot and
+# manual trades never mix (bridge accepts 20261214..20261299 only).
+MAGIC_MANUAL = 20261214     # dashboard / legacy orders — never auto-managed
+MAGIC_BY_STRATEGY = {
+    "donchian_24_12_ema200": 20261221,
+    "session_breakout": 20261222,
+}
+MAGIC_OTHER = 20261229      # any other / experimental auto strategy
+BOT_MAGICS = frozenset({*MAGIC_BY_STRATEGY.values(), MAGIC_OTHER})
+LADDER_COMMENT = "TEMBO ladder"
+TIMESTOP_COMMENT = "TEMBO timestop"
+
+
+def magic_for(strategy: str | None) -> int:
+    return MAGIC_BY_STRATEGY.get(str(strategy or ""), MAGIC_OTHER)
+
+
+def is_bot_position(p: dict) -> bool:
+    """True only for positions the auto-trader opened. Legacy auto positions
+    (pre-magic, MAGIC_MANUAL) are recognised by their "TEMBO auto" comment;
+    dashboard orders ("TEMBO demo") and MT5-terminal trades are excluded."""
+    magic = int(p.get("magic") or 0)
+    if magic in BOT_MAGICS:
+        return True
+    return magic in (0, MAGIC_MANUAL) and str(p.get("comment") or "").upper().startswith("TEMBO AUTO")
+
+
+_pending_logs: list[str] = []
+
 
 def _record(action: str) -> None:
     _state["last_action"] = action
     history = _state["recent_actions"]
     history.insert(0, action)
-    del history[8:]
+    del history[50:]
+    logger.info("AUTO-TRADER: %s", action)
+    _pending_logs.append(action)
+
+
+async def _flush_logs() -> None:
+    """Persist this tick's actions to system_logs (best-effort)."""
+    if not _pending_logs:
+        return
+    batch = list(_pending_logs)
+    _pending_logs.clear()
+    try:
+        from app.database.models import SystemLog
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            for msg in batch:
+                db.add(SystemLog(level="INFO", component="auto_trader", message=msg))
+            await db.commit()
+    except Exception:
+        logger.exception("Could not persist %d auto-trader actions to system_logs.", len(batch))
 
 
 async def _notify(title: str, body: str, tag: str) -> None:
@@ -73,16 +128,37 @@ async def _notify(title: str, body: str, tag: str) -> None:
         logger.exception("Auto-trader notification failed (trade actions unaffected).")
 
 
-def _r_of(p: dict) -> float | None:
+def _r_of(p: dict, initial_risk: float | None = None) -> float | None:
+    """Current R. 1R = the INITIAL stop distance recorded at entry
+    (demo_orders.stop_loss); falls back to TP/2 or the live stop only for
+    positions with no recorded order."""
+    from app.api.routes.mt5_trade import fallback_risk_distance
+
     entry = float(p.get("price_open") or 0)
     current = float(p.get("price_current") or entry)
-    tp = float(p.get("take_profit") or 0)
-    sl = float(p.get("stop_loss") or 0)
-    risk_dist = abs(tp - entry) / 2.0 if tp else (abs(entry - sl) if sl else 0)
+    risk_dist = initial_risk if initial_risk and initial_risk > 0 else fallback_risk_distance(p)
     if not risk_dist:
         return None
     move = (current - entry) if p.get("type") == "BUY" else (entry - current)
     return round(move / risk_dist, 2)
+
+
+def ladder_counts(deals: list[dict]) -> dict[int, int]:
+    """Ladder rungs already banked per position: exit deals the auto-trader
+    itself sent with the ladder comment. Broker SL/TP hits, manual closes
+    and time stops do not count."""
+    counts: dict[int, int] = {}
+    for r in deals:
+        is_exit = r.get("is_exit")
+        if is_exit is None:  # older bridge: OUT only
+            is_exit = int(r.get("entry") or 0) == 1
+        if not is_exit or not r.get("position_id"):
+            continue
+        if not str(r.get("comment") or "").startswith(LADDER_COMMENT):
+            continue
+        pid = int(r["position_id"])
+        counts[pid] = counts.get(pid, 0) + 1
+    return counts
 
 
 def _next_partial(r_value: float | None, taken: int, volume: float, step: float, vmin: float) -> float | None:
@@ -123,7 +199,8 @@ def _status() -> dict:
         "demo_execution_enabled": bool(settings.enable_demo_execution),
         "primary_instrument": settings.demo_execution_instrument,
         "auto_instruments": _auto_instruments(),
-        "auto_quantity": int(settings.demo_auto_quantity),
+        "auto_quantity": _effective_quantity(),
+        "auto_quantity_configured": int(settings.demo_auto_quantity),
         "check_interval_seconds": settings.demo_auto_check_seconds,
         "last_check_at": _state["last_check_at"],
         "last_action": _state["last_action"],
@@ -158,14 +235,19 @@ async def auto_toggle(payload: dict) -> dict:
         raise HTTPException(status_code=403, detail="DEMO_EXECUTION_PIN is not set.")
     if not hmac.compare_digest(str(payload.get("pin", "")), settings.demo_execution_pin):
         raise HTTPException(status_code=403, detail="Wrong trade PIN.")
-    enabled = bool(payload.get("enabled"))
-    _state["runtime_enabled"] = enabled
-    _record(
-        "Auto-trader ENABLED by owner (demo only, tracked pairs, caps on)."
-        if enabled else
-        "Auto-trader STOPPED by owner (kill switch). Open positions are not closed automatically."
-    )
-    logger.info("Demo auto-trader %s by owner toggle.", "enabled" if enabled else "STOPPED")
+    if "quantity" in payload:
+        _state["quantity_override"] = max(1, min(int(payload["quantity"]), 2))
+        _record(f"Orders-per-signal set to {_state['quantity_override']}x by owner.")
+    if "enabled" in payload:
+        enabled = bool(payload.get("enabled"))
+        _state["runtime_enabled"] = enabled
+        _record(
+            "Auto-trader ENABLED by owner (demo only, tracked pairs, caps on)."
+            if enabled else
+            "Auto-trader STOPPED by owner (kill switch). Open positions are not closed automatically."
+        )
+        await _flush_logs()
+        logger.info("Demo auto-trader %s by owner toggle.", "enabled" if enabled else "STOPPED")
     return _status()
 
 
@@ -216,7 +298,7 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
     bot-opened positions only."""
     trail_details: list[str] = []
     try:
-        trail_res = await trade.demo_trade_trail({"pin": settings.demo_execution_pin})
+        trail_res = await trade.demo_trade_trail({"pin": settings.demo_execution_pin, "bot_only": True})
         for act in trail_res.get("actions", []):
             trail_details.append(act["detail"])
             _record(f"AUTO-TRAIL: {act['detail']}")
@@ -242,18 +324,17 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
             ).all()
         entry_times = {int(t): c for t, c in rows if c is not None}
         now_ts = int(datetime.now(timezone.utc).timestamp())
-        out_counts: dict[int, int] = {}
-        for r in deals:
-            if int(r.get("entry") or 0) == 1 and r.get("position_id"):
-                out_counts[int(r["position_id"])] = out_counts.get(int(r["position_id"]), 0) + 1
+        # Ladder rungs already taken = the BOT's own ladder exits only.
+        # Manual "Take 50%" presses no longer advance (or stall) the ladder.
+        out_counts = ladder_counts(deals)
 
         pos_now = await trade._bridge_get("/positions")
+        bot_positions = [p for p in pos_now.get("positions", []) if is_bot_position(p)]
+        risk_map = await trade.initial_risk_map([int(p["ticket"]) for p in bot_positions])
         contracts: dict[str, dict] = {}
-        for p in pos_now.get("positions", []):
-            if not str(p.get("comment") or "").upper().startswith("TEMBO"):
-                continue  # manual trades stay under the owner's hands
+        for p in bot_positions:  # manual trades stay under the owner's hands
             ticket = int(p["ticket"])
-            r_now = _r_of(p)
+            r_now = _r_of(p, risk_map.get(ticket))
             if r_now is None:
                 continue
 
@@ -265,7 +346,8 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
             fraction_vol = _next_partial(r_now, out_counts.get(ticket, 0), float(p["volume"]), step, vmin)
             if fraction_vol is not None:
                 part = await trade.demo_trade_close(
-                    {"pin": settings.demo_execution_pin, "ticket": ticket, "volume": fraction_vol}
+                    {"pin": settings.demo_execution_pin, "ticket": ticket, "volume": fraction_vol,
+                     "comment": LADDER_COMMENT}
                 )
                 if part.get("closed_count"):
                     msg = (f"AUTO PARTIAL: banked {fraction_vol} of {float(p['volume'])} lots on "
@@ -300,7 +382,8 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
                 age_h = (now_ts - int(created.timestamp())) / 3600.0
                 if age_h >= TIME_STOP_HOURS and r_now < TIME_STOP_MAX_R:
                     closed = await trade.demo_trade_close(
-                        {"pin": settings.demo_execution_pin, "ticket": ticket}
+                        {"pin": settings.demo_execution_pin, "ticket": ticket,
+                         "comment": TIMESTOP_COMMENT}
                     )
                     if closed.get("closed_count"):
                         msg = (f"AUTO TIME-STOP: closed dead {sym} {p['type']} ticket {ticket} "
@@ -339,7 +422,7 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
 
     try:
         proposal = await trade._build_briefing_proposal(
-            instrument, quantity=int(settings.demo_auto_quantity), bypass_primary_lock=True)
+            instrument, quantity=_effective_quantity(), bypass_primary_lock=True)
     except Exception as exc:
         _state["last_action"] = f"{instrument} check failed: {type(exc).__name__} (no order sent)."
         return
@@ -395,6 +478,8 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
     target = signed.get("take_profit")
     target = float(target) if target is not None else None
     quantity = max(1, int(signed.get("quantity") or 1))
+    strategy = signed.get("strategy")
+    magic = magic_for(strategy)
     results: list[dict] = []
     for _ in range(quantity):
         res = await trade._bridge_post(
@@ -405,7 +490,8 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
                 "volume": float(signed["volume"]),
                 "stop_loss": stop,
                 "take_profit": target,
-                "comment": "TEMBO auto",
+                "comment": f"TEMBO auto {str(strategy or '')[:16]}".strip(),
+                "magic": magic,
             },
         )
         results.append(res)
@@ -440,8 +526,10 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
         if filled:
             from app.companion.engine import validate_plan
 
-            errors = validate_plan(signed["direction"], float(fill_price), stop, target,
-                                   float(settings.demo_execution_risk_pct))
+            # The plan guides ALL filled orders of this signal, so its risk
+            # is per-order risk x fills (2 x 0.5% = 1%), not one order's.
+            plan_risk_pct = round(float(settings.demo_execution_risk_pct) * len(filled), 4)
+            errors = validate_plan(signed["direction"], float(fill_price), stop, target, plan_risk_pct)
             if not errors:
                 db.add(TradeCompanionPlan(
                     instrument=signed["instrument"],
@@ -450,8 +538,9 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
                     entry_price=float(fill_price),
                     stop_loss=stop,
                     take_profit=target,
-                    risk_pct=float(settings.demo_execution_risk_pct),
-                    thesis=f"Auto-trader {signed.get('strategy') or ''} demo, ticket {first.get('order')}",
+                    risk_pct=plan_risk_pct,
+                    thesis=(f"Auto-trader {strategy or ''} demo (magic {magic}), tickets "
+                            f"{', '.join(str(r.get('order')) for r in filled)}"),
                     status="OPEN",
                 ))
                 await db.commit()
@@ -501,7 +590,8 @@ async def _tick() -> None:
         week_ago = datetime.now(timezone.utc) - timedelta(days=7)
         week_pnl = sum(
             float(r["pnl"]) for r in hist.get("deals", [])
-            if int(r.get("entry") or 0) == 1 and int(r.get("time") or 0) >= int(week_ago.timestamp())
+            if (r.get("is_exit") if r.get("is_exit") is not None else int(r.get("entry") or 0) == 1)
+            and int(r.get("time") or 0) >= int(week_ago.timestamp())
         )
         _state["week_realized_usd"] = round(week_pnl, 2)
         deals = hist.get("deals", [])
@@ -549,4 +639,5 @@ async def auto_trade_loop() -> None:
             raise
         except Exception:
             logger.exception("Demo auto-trader tick failed; no order was sent by this tick.")
+        await _flush_logs()
         await asyncio.sleep(max(20, int(get_settings().demo_auto_check_seconds)))

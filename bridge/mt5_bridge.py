@@ -22,6 +22,45 @@ MT5_LOGIN = os.environ.get("MT5_LOGIN")
 MT5_PASSWORD = os.environ.get("MT5_PASSWORD")
 MT5_SERVER = os.environ.get("MT5_SERVER")
 
+# --- Server time -> UTC -----------------------------------------------------
+# MT5 reports deal/position/bar times in the BROKER SERVER's clock (e.g.
+# MetaQuotes-Demo is EET, UTC+2/+3), not UTC. Every time this bridge returns
+# is converted to true UTC epoch seconds. The offset is measured from a fresh
+# tick (server tick time vs real UTC), cached, and can be pinned with
+# MT5_SERVER_UTC_OFFSET_HOURS when the market is closed at startup.
+_OFFSET_ENV = os.environ.get("MT5_SERVER_UTC_OFFSET_HOURS")
+_offset_cache: dict = {"seconds": None, "source": None, "measured_at": None}
+_OFFSET_PROBE_SYMBOLS = ("EURUSD", "USDJPY", "GBPUSD", "XAUUSD")
+
+
+def server_utc_offset() -> tuple[int, str]:
+    """Seconds to SUBTRACT from an MT5 server timestamp to get UTC."""
+    import time as _time
+
+    now = _time.time()
+    for sym in _OFFSET_PROBE_SYMBOLS:
+        try:
+            tick = mt5.symbol_info_tick(sym)
+        except Exception:
+            tick = None
+        if tick is None or not int(getattr(tick, "time", 0) or 0):
+            continue
+        diff = int(tick.time) - now
+        rounded = int(round(diff / 1800.0)) * 1800  # brokers use whole/half hours
+        if abs(diff - rounded) <= 300:  # tick is fresh (market open)
+            _offset_cache.update(seconds=rounded, source=f"tick:{sym}", measured_at=int(now))
+            return rounded, f"tick:{sym}"
+    if _offset_cache["seconds"] is not None:
+        return int(_offset_cache["seconds"]), f"cached:{_offset_cache['source']}"
+    if _OFFSET_ENV not in (None, ""):
+        return int(float(_OFFSET_ENV) * 3600), "env"
+    return 0, "unknown(assumed UTC)"
+
+
+def to_utc_epoch(server_ts: int, offset: int) -> int:
+    return int(server_ts) - int(offset)
+
+
 TIMEFRAMES = {
     "M5": mt5.TIMEFRAME_M5,
     "M15": mt5.TIMEFRAME_M15,
@@ -174,6 +213,7 @@ def positions() -> dict:
     refuse to touch anything unless the terminal is on a DEMO account."""
     require_connected()
     rows = mt5.positions_get() or []
+    offset, _src = server_utc_offset()
     result = []
     for p in rows:
         result.append({
@@ -188,7 +228,10 @@ def positions() -> dict:
             "profit": float(p.profit),
             "swap": float(p.swap),
             "comment": p.comment or "",
-            "time": int(p.time),
+            "magic": int(p.magic),
+            "identifier": int(p.identifier),
+            "time": to_utc_epoch(p.time, offset),
+            "time_server": int(p.time),
         })
     return {"positions": result, "count": len(result)}
 
@@ -230,11 +273,12 @@ def candles(
     if rates is None:
         raise HTTPException(status_code=503, detail=f"Could not read candles: {mt5.last_error()}")
 
+    offset, offset_source = server_utc_offset()
     result = []
     for row in rates:
         result.append(
             {
-                "time": int(row["time"]),
+                "time": to_utc_epoch(row["time"], offset),
                 "open": float(row["open"]),
                 "high": float(row["high"]),
                 "low": float(row["low"]),
@@ -245,7 +289,8 @@ def candles(
             }
         )
 
-    return {"symbol": symbol, "timeframe": timeframe, "candles": result}
+    return {"symbol": symbol, "timeframe": timeframe, "candles": result,
+            "server_utc_offset_seconds": offset, "offset_source": offset_source}
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +306,11 @@ ALLOWED_SYMBOLS = {
     s.strip().upper() for s in os.environ.get("MT5_ALLOWED_SYMBOLS", "USDJPY").split(",") if s.strip()
 }
 MAX_VOLUME = float(os.environ.get("MT5_MAX_VOLUME", "0.05"))
-MAGIC = 20261214
+MAGIC = 20261214  # legacy / manual dashboard orders
+# Per-strategy magic numbers live in a reserved block so the bridge can
+# reject anything outside Tembo's range. 20261214 = manual/legacy,
+# 20261221 donchian, 20261222 session breakout, 20261229 other/experimental.
+MAGIC_MIN, MAGIC_MAX = 20261214, 20261299
 
 
 class OrderRequest(BaseModel):
@@ -271,12 +320,14 @@ class OrderRequest(BaseModel):
     stop_loss: float | None = None
     take_profit: float | None = None
     comment: str = "TEMBO"
+    magic: int | None = None
 
 
 class CloseRequest(BaseModel):
     ticket: int | None = None
     symbol: str | None = None
     volume: float | None = None  # partial close: less than the position volume
+    comment: str | None = None  # exit reason tag, e.g. "TEMBO ladder"
 
 
 class ModifyRequest(BaseModel):
@@ -344,6 +395,9 @@ def place_order(body: OrderRequest) -> dict:
         raise HTTPException(status_code=403, detail=f"{symbol} is not in MT5_ALLOWED_SYMBOLS.")
     if direction not in {"BUY", "SELL"}:
         raise HTTPException(status_code=400, detail="direction must be BUY or SELL.")
+    magic = int(body.magic) if body.magic is not None else MAGIC
+    if not (MAGIC_MIN <= magic <= MAGIC_MAX):
+        raise HTTPException(status_code=400, detail=f"magic must be in {MAGIC_MIN}..{MAGIC_MAX}.")
     volume = round(float(body.volume), 2)
     if not (0 < volume <= MAX_VOLUME):
         raise HTTPException(status_code=400, detail=f"volume must be between 0 and {MAX_VOLUME} lots.")
@@ -384,7 +438,7 @@ def place_order(body: OrderRequest) -> dict:
         "sl": sl,
         "tp": tp,
         "deviation": 20,
-        "magic": MAGIC,
+        "magic": magic,
         "comment": (body.comment or "TEMBO")[:31],
         "type_time": mt5.ORDER_TIME_GTC,
     }
@@ -398,6 +452,7 @@ def place_order(body: OrderRequest) -> dict:
         "comment": result.comment,
         "order": int(result.order) if result.order else None,
         "deal": int(result.deal) if result.deal else None,
+        "magic": magic,
         "requested_price": price,
         "price": float(result.price) if result.price else price,
         "volume": float(result.volume) if result.volume else volume,
@@ -451,8 +506,9 @@ def close_position(body: CloseRequest) -> dict:
         "position": int(position.ticket),
         "price": float(tick.ask) if closing_buy else float(tick.bid),
         "deviation": 20,
-        "magic": MAGIC,
-        "comment": "TEMBO close",
+        # Keep the position's own magic so exit deals stay attributable.
+        "magic": int(getattr(position, "magic", 0) or MAGIC),
+        "comment": (body.comment or "TEMBO close")[:31],
         "type_time": mt5.ORDER_TIME_GTC,
     }
     result = _order_send_with_filling(request)
@@ -520,33 +576,50 @@ def modify_position(body: ModifyRequest) -> dict:
 
 @app.get("/history", dependencies=[Depends(require_token)])
 def deal_history(days: int = Query(2, ge=1, le=30)) -> dict:
-    """Closed-deal history with today's realized P/L (UTC day).
+    """Closed-deal history with today's realized P/L (true UTC day).
 
-    Read-only. Powers the auto-trader's daily-loss halt: the backend sums
-    OUT deals (entry == DEAL_ENTRY_OUT) for the current UTC date.
+    Read-only. Powers the auto-trader's daily-loss halt. Deal times are
+    converted from broker-server time to UTC epoch ("time"); the raw server
+    value is kept as "time_server". Realized P/L counts every exit deal
+    type (OUT, INOUT, OUT_BY), flagged per row as "is_exit".
     """
     require_connected()
+    offset, offset_source = server_utc_offset()
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=days)
-    deals = mt5.history_deals_get(start.replace(tzinfo=None), (now + timedelta(days=1)).replace(tzinfo=None)) or []
+    # history_deals_get compares against server-clock timestamps: query a
+    # window padded by a day on both sides, then filter on true UTC.
+    deals = mt5.history_deals_get(
+        (start - timedelta(days=1)).replace(tzinfo=None),
+        (now + timedelta(days=1)).replace(tzinfo=None),
+    ) or []
+    start_ts = int(start.timestamp())
     today_utc = now.date()
     today_realized = 0.0
     today_deals = 0
     rows = []
+    exit_entries = {1, 2, 3}  # DEAL_ENTRY_OUT, DEAL_ENTRY_INOUT, DEAL_ENTRY_OUT_BY
     for d in deals:
         try:
-            deal_time = datetime.fromtimestamp(int(d.time), tz=timezone.utc)
+            utc_ts = to_utc_epoch(d.time, offset)
+            deal_time = datetime.fromtimestamp(utc_ts, tz=timezone.utc)
         except Exception:
             continue
-        pnl = float(d.profit) + float(d.swap) + float(d.commission)
+        if utc_ts < start_ts:
+            continue
+        pnl = float(d.profit) + float(d.swap) + float(d.commission) + float(getattr(d, "fee", 0) or 0)
         is_today = deal_time.date() == today_utc
-        is_out = int(d.entry) == 1  # DEAL_ENTRY_OUT
-        if is_today and is_out:
+        is_exit = int(d.entry) in exit_entries
+        if is_today and is_exit:
             today_realized += pnl
             today_deals += 1
         rows.append({
             "ticket": int(d.ticket),
-            "time": int(d.time),
+            "time": utc_ts,
+            "time_server": int(d.time),
+            "is_exit": is_exit,
+            "magic": int(getattr(d, "magic", 0) or 0),
+            "reason": int(getattr(d, "reason", -1)),
             "symbol": d.symbol,
             "type": int(d.type),
             "entry": int(d.entry),
@@ -565,4 +638,6 @@ def deal_history(days: int = Query(2, ge=1, le=30)) -> dict:
         "today_closed_deals": today_deals,
         "deals": rows[:1000],
         "deal_count": len(rows),
+        "server_utc_offset_seconds": offset,
+        "offset_source": offset_source,
     }

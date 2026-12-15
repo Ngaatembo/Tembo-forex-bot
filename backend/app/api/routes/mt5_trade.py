@@ -18,6 +18,7 @@ Safety layers, all of which must hold at confirm time:
      expires in 120 seconds, so a stale or edited proposal cannot execute.
 """
 
+import logging
 import base64
 import hashlib
 import hmac
@@ -32,6 +33,7 @@ from fastapi import APIRouter, HTTPException
 from app.core.config import get_settings
 
 router = APIRouter(prefix="/mt5/trade", tags=["mt5-demo-trade"])
+logger = logging.getLogger(__name__)
 
 TOKEN_TTL_SECONDS = 120
 
@@ -870,6 +872,54 @@ async def demo_trade_protect(payload: dict) -> dict:
     return {"protected": protected, "protected_count": len(protected), "failed": failed, "failed_count": len(failed)}
 
 
+def fallback_risk_distance(p: dict) -> float:
+    """Legacy 1R estimate for positions with no recorded order: TP/2 when a
+    2R target exists, else the live stop distance (wrong once trailed)."""
+    entry = float(p.get("price_open") or 0)
+    tp = float(p.get("take_profit") or 0)
+    sl = float(p.get("stop_loss") or 0)
+    if tp:
+        return abs(tp - entry) / 2.0
+    if sl:
+        return abs(entry - sl)
+    return 0.0
+
+
+async def initial_risk_map(tickets: list[int]) -> dict[int, float]:
+    """1R per position = |fill price - INITIAL stop| from demo_orders.
+
+    The MT5 position ticket equals the ticket of the order that opened it,
+    which is what demo_orders.ticket stores. Stops moved later (trail /
+    breakeven) never change R."""
+    if not tickets:
+        return {}
+    try:
+        from sqlalchemy import select
+
+        from app.database.models import DemoOrder
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            rows = (
+                await db.execute(
+                    select(DemoOrder.ticket, DemoOrder.fill_price, DemoOrder.entry_price, DemoOrder.stop_loss)
+                    .where(DemoOrder.ticket.in_([int(t) for t in tickets]))
+                )
+            ).all()
+    except Exception:
+        logger.exception("initial_risk_map lookup failed; falling back to TP/SL estimate.")
+        return {}
+    out: dict[int, float] = {}
+    for ticket, fill, entry, stop in rows:
+        price = fill if fill else entry
+        if ticket is None or not price or not stop:
+            continue
+        dist = abs(float(price) - float(stop))
+        if dist > 0:
+            out[int(ticket)] = dist
+    return out
+
+
 @router.post("/close")
 async def demo_trade_close(payload: dict) -> dict:
     """Close positions on the DEMO account at market.
@@ -896,10 +946,12 @@ async def demo_trade_close(payload: dict) -> dict:
         raise HTTPException(status_code=400, detail="Provide a ticket, a symbol, all=true, all_profit=true, or all_loss=true.")
 
     fraction = payload.get("fraction")
+    close_comment = str(payload.get("comment") or "TEMBO manual")[:31]
     closed, failed = [], []
+    fully_closed: set[int] = set()
     for p in targets:
         try:
-            close_payload: dict = {"ticket": int(p["ticket"])}
+            close_payload: dict = {"ticket": int(p["ticket"]), "comment": close_comment}
             if fraction:
                 contract = await _bridge_get("/symbol", {"symbol": p["symbol"]})
                 step = float(contract.get("volume_step") or 0.01)
@@ -920,10 +972,16 @@ async def demo_trade_close(payload: dict) -> dict:
                                "profit_at_close": p.get("profit")})
                 # If this was the last slice of the position, close its guide
                 # plan too — a phantom OPEN plan blocks new signals/auto-trades.
+                partial = (close_payload.get("volume") is not None
+                           and float(close_payload["volume"]) < float(p["volume"]))
+                if not partial:
+                    fully_closed.add(int(p["ticket"]))
+                # Remaining = same symbol+side positions NOT closed in this
+                # request (the pre-close snapshot still lists the earlier
+                # ones, which used to leave the plan OPEN forever).
                 remaining = [q for q in positions
                              if q["symbol"] == p["symbol"] and q["type"] == p["type"]
-                             and int(q["ticket"]) != int(p["ticket"])]
-                partial = close_payload.get("volume") is not None and not payload.get("all")
+                             and int(q["ticket"]) not in fully_closed]
                 if not remaining and not partial:
                     from sqlalchemy import select
 
@@ -967,12 +1025,18 @@ async def demo_trade_trail(payload: dict) -> dict:
       beyond +2R -> lock (R-1)R: at +3R the stop locks +2R, and so on
     The stop only ever moves in the trader's favour. Scope: ticket /
     symbol / all (default: every open position with a stop).
-    R is measured against the original 1R distance, recovered from the
-    2R take-profit when present, else from the current stop distance.
+    R is measured against the INITIAL stop recorded at entry (demo_orders);
+    positions without a record fall back to TP/2, else the current stop.
+    bot_only=true (the auto-trader) restricts it to auto-trader positions so
+    the owner's manual stops are never moved automatically.
     """
     _require_pin(payload)
     body = await _bridge_get("/positions")
     positions = body.get("positions", [])
+    if payload.get("bot_only"):
+        from app.auto_trader import is_bot_position
+
+        positions = [p for p in positions if is_bot_position(p)]
     if payload.get("ticket") is not None:
         targets = [p for p in positions if int(p["ticket"]) == int(payload["ticket"])]
     elif payload.get("symbol"):
@@ -981,6 +1045,7 @@ async def demo_trade_trail(payload: dict) -> dict:
     else:
         targets = positions
 
+    risk_map = await initial_risk_map([int(p["ticket"]) for p in targets])
     actions, skipped = [], []
     for p in targets:
         entry = float(p["price_open"])
@@ -988,11 +1053,8 @@ async def demo_trade_trail(payload: dict) -> dict:
         sl = float(p.get("stop_loss") or 0)
         tp = float(p.get("take_profit") or 0)
         is_buy = p.get("type") == "BUY"
-        if tp:
-            risk_dist = abs(tp - entry) / 2.0
-        elif sl:
-            risk_dist = abs(entry - sl)
-        else:
+        risk_dist = risk_map.get(int(p["ticket"])) or fallback_risk_distance(p)
+        if not risk_dist:
             skipped.append({"ticket": p["ticket"], "detail": "No stop-loss or take-profit to trail from — protect it first."})
             continue
         if risk_dist <= 0:
@@ -1000,13 +1062,20 @@ async def demo_trade_trail(payload: dict) -> dict:
             continue
         move = (current - entry) if is_buy else (entry - current)
         r_value = round(move / risk_dist, 2)
-        if r_value < 1.0:
+        if r_value <= 0:
             skipped.append({"ticket": p["ticket"],
-                            "detail": f"At {r_value:+.2f}R — below +1R, nothing to lock yet."})
+                            "detail": f"At {r_value:+.2f}R — not in profit yet, nothing to lock."})
             continue
-        lock_r = 0.0 if r_value < 2.0 else min(r_value - 1.0, 3.0)
+        # Lock half the current gain at any profit; beyond +2R the ladder
+        # takes over (lock (R-1)R, capped +3R). The stop only ever ratchets
+        # in the trader's favour (already_better check below).
+        if r_value >= 2.0:
+            lock_dist = min(r_value - 1.0, 3.0) * risk_dist
+        else:
+            lock_dist = 0.5 * abs(move)
+        lock_r = lock_dist / risk_dist if risk_dist else 0.0
         digits = _digits_for(p["symbol"])
-        new_sl = round(entry + lock_r * risk_dist, digits) if is_buy else round(entry - lock_r * risk_dist, digits)
+        new_sl = round(entry + lock_dist, digits) if is_buy else round(entry - lock_dist, digits)
         already_better = (is_buy and sl and new_sl <= sl) or (not is_buy and sl and new_sl >= sl)
         if already_better:
             skipped.append({"ticket": p["ticket"],
@@ -1039,7 +1108,8 @@ async def demo_trade_review(days: int = 7) -> dict:
     now_ts = int(time.time())
     cutoff = now_ts - int(days) * 86400
     outs = [r for r in hist.get("deals", [])
-            if int(r.get("entry") or 0) == 1 and int(r.get("time") or 0) >= cutoff]
+            if (r.get("is_exit") if r.get("is_exit") is not None else int(r.get("entry") or 0) == 1)
+            and int(r.get("time") or 0) >= cutoff]
     pnls = [float(r["pnl"]) for r in outs]
     gross_wins = sum(p for p in pnls if p > 0)
     gross_losses = abs(sum(p for p in pnls if p < 0))
