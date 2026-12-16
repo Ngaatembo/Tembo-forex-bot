@@ -212,11 +212,11 @@ def _status() -> dict:
         "week_realized_usd": _state["week_realized_usd"],
         "weekly_halt_active": bool(_state["weekly_halt"]),
         "note": (
-            "Demo auto-trader: places orders itself on fresh signals for the tracked "
-            "pairs (2 orders per signal, stop+target attached, 0.5% risk each, 1% "
-            "total cap per direction), banks partials at +1R/+2R/+3R, trails stops, "
-            "stops dead trades after 12h, halts on daily/weekly loss limits. "
-            "Real money stays off."
+            "Demo auto-trader (Phase 1 validated exits): XAU/USD Donchian and USD/JPY "
+            "session only, one order per signal, broker stop attached, no fixed "
+            "take-profit — Donchian exits on the opposite channel close, session on "
+            "its 3xATR chandelier / 18:00-bar rule. Daily/weekly loss halts and the "
+            "news blackout still apply. Real money stays off."
         ),
     }
 
@@ -292,26 +292,46 @@ async def _reconcile_plans(trade, settings) -> None:
         logger.exception("Plan reconciliation failed; continuing.")
 
 
-async def _manage_positions(trade, settings, deals: list[dict]) -> None:
-    """Auto-trail (via the shared endpoint logic), continuous partial
-    ladder, breakeven-after-partial protection, and time stop —
-    bot-opened positions only."""
-    trail_details: list[str] = []
-    try:
-        trail_res = await trade.demo_trade_trail({"pin": settings.demo_execution_pin, "bot_only": True})
-        for act in trail_res.get("actions", []):
-            trail_details.append(act["detail"])
-            _record(f"AUTO-TRAIL: {act['detail']}")
-        if trail_details:
-            await _notify("Tembo locked in profit", "; ".join(trail_details)[:300], "tembo-auto-trail")
-    except Exception:
-        logger.exception("Auto-trail step failed; continuing.")
+async def _completed_h1(settings, instrument: str):
+    """Completed H1 candles (true UTC) for policy evaluation."""
+    from app.data_engine.market_data import get_market_data_provider
+    from app.data_engine.normalizer import normalize_candles
 
+    provider = get_market_data_provider(settings.market_data_provider, instrument)
+    raw = normalize_candles(await provider.get_candles(instrument, "h1", limit=300))
+    now = datetime.now(timezone.utc)
+    return [c for c in raw if c.timestamp + timedelta(hours=1) <= now]
+
+
+def _digits_for(sym: str) -> int:
+    return 3 if sym.endswith("JPY") else 2 if sym.startswith("XAU") else 5
+
+
+async def _manage_positions(trade, settings, deals: list[dict]) -> None:
+    """Phase 1 per-strategy exit policies (validated exits only):
+
+    Donchian (XAU/USD): no TP; close at market when a completed close
+    breaks the opposite 12-bar channel; broker SL ratcheted toward the
+    channel extreme between bars.
+    Session (USD/JPY): 3xATR chandelier from best close ratcheted into
+    the broker SL; forced flat from 19:00 UTC (the 18:00-bar exit).
+    Bot positions only (magic-tagged or legacy TEMBO auto); manual trades
+    are never managed here. Generic ladder/trail/time-stop no longer run
+    for bot positions — manual buttons remain available.
+    """
     try:
         from sqlalchemy import select
 
         from app.database.models import DemoOrder
         from app.database.session import AsyncSessionLocal
+        from app.exit_policy import (
+            donchian_ratchet_sl,
+            donchian_state,
+            policy_for_magic,
+            session_chandelier_sl,
+            session_flatten_due,
+        )
+        from app.technical_engine.features import calculate_feature_snapshots
 
         async with AsyncSessionLocal() as db:
             rows = (
@@ -323,75 +343,82 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
                 )
             ).all()
         entry_times = {int(t): c for t, c in rows if c is not None}
-        now_ts = int(datetime.now(timezone.utc).timestamp())
-        # Ladder rungs already taken = the BOT's own ladder exits only.
-        # Manual "Take 50%" presses no longer advance (or stall) the ladder.
-        out_counts = ladder_counts(deals)
 
         pos_now = await trade._bridge_get("/positions")
         bot_positions = [p for p in pos_now.get("positions", []) if is_bot_position(p)]
-        risk_map = await trade.initial_risk_map([int(p["ticket"]) for p in bot_positions])
-        contracts: dict[str, dict] = {}
-        for p in bot_positions:  # manual trades stay under the owner's hands
+        now_utc = datetime.now(timezone.utc)
+        candles_cache: dict[str, list] = {}
+        atr_cache: dict[str, float | None] = {}
+
+        for p in bot_positions:
             ticket = int(p["ticket"])
-            r_now = _r_of(p, risk_map.get(ticket))
-            if r_now is None:
-                continue
-
             sym = p["symbol"]
-            if sym not in contracts:
-                contracts[sym] = await trade._bridge_get("/symbol", {"symbol": sym})
-            step = float(contracts[sym].get("volume_step") or 0.01)
-            vmin = float(contracts[sym].get("volume_min") or 0.01)
-            fraction_vol = _next_partial(r_now, out_counts.get(ticket, 0), float(p["volume"]), step, vmin)
-            if fraction_vol is not None:
-                part = await trade.demo_trade_close(
-                    {"pin": settings.demo_execution_pin, "ticket": ticket, "volume": fraction_vol,
-                     "comment": LADDER_COMMENT}
-                )
-                if part.get("closed_count"):
-                    msg = (f"AUTO PARTIAL: banked {fraction_vol} of {float(p['volume'])} lots on "
-                           f"{sym} {p['type']} ticket {ticket} at {r_now:+.2f}R. Rest keeps running.")
-                    _record(msg)
-                    await _notify("Tembo banked partial profit", msg, f"tembo-auto-partial-{ticket}-{out_counts.get(ticket, 0)}")
+            instrument = {"XAUUSD": "XAU/USD", "USDJPY": "USD/JPY"}.get(sym)
+            policy = policy_for_magic(p.get("magic")) or (
+                "donchian" if sym == "XAUUSD" else "session" if sym == "USDJPY" else None
+            )
+            if policy is None or instrument is None:
                 continue
 
-            # Breakeven-after-partial: once any slice is banked, the
-            # remainder's stop moves to entry (when still in profit) so a
-            # harvested winner can never round-trip into a full loss.
-            if out_counts.get(ticket, 0) > 0 and r_now > 0:
-                digits = 3 if sym.endswith("JPY") else 2 if sym.startswith("XAU") else 5
-                entry_r = round(float(p["price_open"]), digits)
-                cur_sl = float(p.get("stop_loss") or 0)
-                needs_be = (p["type"] == "BUY" and cur_sl < entry_r) or (p["type"] != "BUY" and (not cur_sl or cur_sl > entry_r))
-                if needs_be:
-                    try:
-                        res = await trade._bridge_post(
-                            "/modify", {"ticket": ticket, "stop_loss": entry_r})
-                        if res.get("success"):
-                            msg = (f"AUTO BREAKEVEN: partials already banked on {sym} {p['type']} "
-                                   f"ticket {ticket} — stop moved to entry {entry_r}, remainder now risk-free.")
-                            _record(msg)
-                            await _notify("Tembo protected the remainder", msg, f"tembo-auto-be-{ticket}")
-                    except Exception:
-                        logger.exception("Breakeven-after-partial failed for ticket %s.", ticket)
-                continue
+            if instrument not in candles_cache:
+                candles_cache[instrument] = await _completed_h1(settings, instrument)
+                snaps = calculate_feature_snapshots(candles_cache[instrument])
+                atr_cache[instrument] = float(snaps[-1].atr_14) if snaps and snaps[-1].atr_14 else None
+            candles = candles_cache[instrument]
+            atr = atr_cache[instrument]
+            bars = [(float(c.high), float(c.low), float(c.close)) for c in candles]
+            digits = _digits_for(sym)
+            cur_sl = float(p.get("stop_loss") or 0)
 
-            created = entry_times.get(ticket)
-            if created is not None:
-                age_h = (now_ts - int(created.timestamp())) / 3600.0
-                if age_h >= TIME_STOP_HOURS and r_now < TIME_STOP_MAX_R:
+            if policy == "donchian":
+                st = donchian_state(p["type"], bars)
+                if st["exit"]:
                     closed = await trade.demo_trade_close(
                         {"pin": settings.demo_execution_pin, "ticket": ticket,
-                         "comment": TIMESTOP_COMMENT}
-                    )
+                         "comment": "TEMBO chanexit"})
                     if closed.get("closed_count"):
-                        msg = (f"AUTO TIME-STOP: closed dead {sym} {p['type']} ticket {ticket} "
-                               f"after {age_h:.1f}h at {r_now:+.2f}R (was going nowhere).")
+                        kind = "reverse signal" if st["reverse"] else "channel exit"
+                        msg = (f"AUTO CHANEXIT: {sym} {p['type']} ticket {ticket} closed on "
+                               f"{kind} (close beyond opposite 12-bar channel).")
                         _record(msg)
-                        await _notify("Tembo time-stop closed a dead trade", msg, f"tembo-auto-timestop-{ticket}")
+                        await _notify("Tembo Donchian exit", msg, f"tembo-chanexit-{ticket}")
+                    continue
+                cand = donchian_ratchet_sl(p["type"], bars, atr, cur_sl)
+                if cand is not None:
+                    cand_r = round(cand, digits)
+                    res = await trade._bridge_post("/modify", {"ticket": ticket, "stop_loss": cand_r})
+                    if res.get("success"):
+                        msg = (f"AUTO RATCHET: {sym} {p['type']} ticket {ticket} broker SL "
+                               f"{cur_sl} -> {cand_r} (channel extreme, offline-safe).")
+                        _record(msg)
+                        await _notify("Tembo moved stop (channel ratchet)", msg, f"tembo-ratchet-{ticket}")
+                continue
+
+            # session policy
+            if session_flatten_due(now_utc):
+                closed = await trade.demo_trade_close(
+                    {"pin": settings.demo_execution_pin, "ticket": ticket,
+                     "comment": "TEMBO 18utc"})
+                if closed.get("closed_count"):
+                    msg = (f"AUTO 18UTC FLAT: session {sym} {p['type']} ticket {ticket} "
+                           "closed by the validated 18:00-bar rule.")
+                    _record(msg)
+                    await _notify("Tembo session flat (18:00 rule)", msg, f"tembo-18utc-{ticket}")
+                continue
+            created = entry_times.get(ticket)
+            since = [c for c in candles if created is None or c.timestamp >= created]
+            closes_since = [float(c.close) for c in since] or [float(candles[-1].close)]
+            cand = session_chandelier_sl(p["type"], closes_since, atr, cur_sl)
+            if cand is not None:
+                cand_r = round(cand, digits)
+                res = await trade._bridge_post("/modify", {"ticket": ticket, "stop_loss": cand_r})
+                if res.get("success"):
+                    msg = (f"AUTO CHANDELIER: {sym} {p['type']} ticket {ticket} broker SL "
+                           f"{cur_sl} -> {cand_r} (3xATR from best close).")
+                    _record(msg)
+                    await _notify("Tembo chandelier stop moved", msg, f"tembo-chand-{ticket}")
     except Exception:
-        logger.exception("Auto profit-management step failed; continuing.")
+        logger.exception("Auto profit-management (Phase 1 policies) failed; continuing.")
 
 
 async def _news_blackout(instrument: str) -> str | None:
@@ -414,15 +441,26 @@ async def _news_blackout(instrument: str) -> str | None:
     return None
 
 
+# Phase 1: auto entries only on the two validated setups.
+VALIDATED_AUTO_INSTRUMENTS = {"XAU/USD": "donchian", "USD/JPY": "session"}
+
+
 async def _place_for_instrument(trade, settings, instrument: str) -> None:
+    if instrument not in VALIDATED_AUTO_INSTRUMENTS:
+        _state["last_action"] = (
+            f"No order ({instrument}): Phase 1 restricts auto entries to validated pairs "
+            "(XAU/USD Donchian, USD/JPY session). Experimental pairs stay manual/shadow."
+        )
+        return
     blocked_event = await _news_blackout(instrument)
     if blocked_event:
         _record(f"News blackout ({instrument}): {blocked_event} within 1h — no new auto entry.")
         return
 
     try:
+        # Phase 1.5: one position per signal, sized at the full per-signal risk.
         proposal = await trade._build_briefing_proposal(
-            instrument, quantity=_effective_quantity(), bypass_primary_lock=True)
+            instrument, quantity=1, bypass_primary_lock=True)
     except Exception as exc:
         _state["last_action"] = f"{instrument} check failed: {type(exc).__name__} (no order sent)."
         return
@@ -431,6 +469,18 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
         return
 
     signed = trade._verify(str(proposal.get("token", "")).strip())
+
+    # Session entry gate (validated v3turbo): 07:00-12:00 UTC, never Mondays.
+    if signed.get("strategy") == "session_breakout":
+        from app.exit_policy import session_entry_allowed
+
+        if not session_entry_allowed(datetime.now(timezone.utc)):
+            _state["last_action"] = (
+                "No order (USD/JPY): session signal outside the validated entry window "
+                "(07:00-12:00 UTC, no Mondays) — skipped."
+            )
+            return
+
     account = await trade._bridge_get("/account")
     if account.get("trade_mode") != "DEMO":
         _state["last_action"] = "Refused: MT5 account is not DEMO. Nothing sent."
@@ -475,10 +525,15 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
             return
 
     stop = float(signed["stop_loss"])
-    target = signed.get("take_profit")
-    target = float(target) if target is not None else None
-    quantity = max(1, int(signed.get("quantity") or 1))
     strategy = signed.get("strategy")
+    # Phase 1 validated exits carry NO fixed take-profit: Donchian exits on
+    # the opposite channel, session on its chandelier / 18:00-bar rule.
+    if strategy in ("donchian_24_12_ema200", "session_breakout"):
+        target = None
+    else:
+        target = signed.get("take_profit")
+        target = float(target) if target is not None else None
+    quantity = 1
     magic = magic_for(strategy)
     results: list[dict] = []
     for _ in range(quantity):

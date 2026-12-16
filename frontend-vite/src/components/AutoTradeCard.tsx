@@ -18,6 +18,7 @@ interface AutoStatus {
   recent_actions?: string[];
   today_realized_usd?: number | null;
   daily_halt_active?: boolean;
+  auto_quantity?: number;
 }
 
 const btn =
@@ -56,6 +57,23 @@ export default function AutoTradeCard({
     const t = setInterval(() => void load(), 30_000);
     return () => clearInterval(t);
   }, [load]);
+
+  async function setQuantity(n: number) {
+    if (!pin.trim()) {
+      setError('Type the trade PIN in this card first — it grants or stops the automation.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiPost<AutoStatus>('/mt5/trade/auto/toggle', { quantity: n, pin: pin.trim() });
+      setStatus(res);
+    } catch (e) {
+      setError((e as ApiError).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function toggle(enabled: boolean) {
     if (!pin.trim()) {
@@ -130,6 +148,25 @@ export default function AutoTradeCard({
           stack while a position/plan is open on the pair
         </p>
       )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-muted">Orders per signal:</span>
+        {[1].map((n) => (
+          <button
+            key={n}
+            onClick={() => void setQuantity(n)}
+            disabled={busy}
+            className={`num rounded-lg border px-2.5 py-1 text-xs font-medium ${
+              (status?.auto_quantity ?? 2) === n
+                ? 'border-gold/60 bg-gold-soft text-gold'
+                : 'border-line-2 bg-panel text-muted hover:text-fg'
+            }`}
+          >
+            {n}×
+          </button>
+        ))}
+        <span className="text-xs text-muted">Phase 1 validated exits: one full-size order per signal, 0.5% risk</span>
+      </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input
