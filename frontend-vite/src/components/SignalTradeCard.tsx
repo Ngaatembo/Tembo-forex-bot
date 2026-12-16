@@ -55,6 +55,17 @@ const btn =
  * the selected instrument, so the button only ever appears when there is
  * something to place. Demo account only, owner PIN required.
  */
+function useCandleCountdown() {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const d = new Date(nowMs);
+  const secs = 3600 - (d.getUTCMinutes() * 60 + d.getUTCSeconds());
+  return `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+}
+
 export default function SignalTradeCard({
   instrument,
   pin: sharedPin,
@@ -72,6 +83,7 @@ export default function SignalTradeCard({
   const pin = sharedPin ?? localPin;
   const setPin = onPinChange ?? setLocalPin;
   const [qty, setQty] = useState(1);
+  const countdown = useCandleCountdown();
 
   const load = useCallback(async () => {
     try {
@@ -200,6 +212,10 @@ export default function SignalTradeCard({
           {proposal.strategy?.evidence_note && (
             <p className="mt-2 text-xs leading-relaxed text-muted">{proposal.strategy.evidence_note}</p>
           )}
+          <p className="num mt-2 text-xs text-muted">
+            ⏱ Entry window closes in <span className="font-semibold text-gold">{countdown}</span> (next H1 candle
+            close) — after that this signal expires. Enter early, never chase a stale signal.
+          </p>
           <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
             <ShieldCheck className="h-3.5 w-3.5 text-good" />
             Demo account {proposal.account?.login} only · balance {money(proposal.account?.balance)} · confirm within{' '}

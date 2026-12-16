@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     # expiry). Manual one-click stays primary-pair only.
     demo_auto_instruments: str = "USD/JPY"
     demo_auto_quantity: int = 2
+    # Owner-set entry window (UTC hours, [start, end)); 0-24 = all day.
+    # Persisted overrides live in risk_state; these are the defaults.
+    demo_entry_window_start_hour: int = 0
+    demo_entry_window_end_hour: int = 24
     # Extra gate on top of the family password: the confirm endpoint refuses
     # to place anything without this PIN. Family members can see the proposal
     # but cannot execute it. Empty = execution refuses to run at all.

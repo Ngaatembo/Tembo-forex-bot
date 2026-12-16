@@ -76,6 +76,19 @@ def pause_active(streak: int, last_loss_ts: int, now_ts: int) -> bool:
     return (now_ts - int(last_loss_ts)) < LOSS_PAUSE_HOURS * 3600
 
 
+def entry_window_allows(now_utc: datetime, start_hour: int, end_hour: int) -> bool:
+    """Owner-set entry window in UTC [start, end). (0, 24) means all day.
+    Same-day windows only (start < end); anything else is treated open."""
+    try:
+        start = int(start_hour)
+        end = int(end_hour)
+    except (TypeError, ValueError):
+        return True
+    if start >= end:
+        return True
+    return start <= now_utc.hour < end
+
+
 def nfp_window_reason(now_utc: datetime) -> str | None:
     """US Non-Farm Payrolls: first Friday of the month, release 12:30 UTC
     (summer, 08:30 ET) or 13:30 UTC (winter). Window 12:15-14:15 UTC

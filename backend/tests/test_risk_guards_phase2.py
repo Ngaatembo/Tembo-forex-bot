@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from app.risk_guards import (
     bucket_breach,
     consecutive_losses,
+    entry_window_allows,
     equity_breach,
     nfp_window_reason,
     pause_active,
@@ -69,6 +70,16 @@ def test_nfp_first_friday_window():
     assert nfp_window_reason(fri_13) is not None
     assert nfp_window_reason(fri_10) is None
     assert nfp_window_reason(second_fri_13) is None
+
+
+def test_entry_window_allows():
+    at = lambda h: datetime(2026, 12, 15, h, 30, tzinfo=timezone.utc)
+    assert entry_window_allows(at(8), 7, 19) is True
+    assert entry_window_allows(at(7), 7, 19) is True   # start inclusive
+    assert entry_window_allows(at(19), 7, 19) is False  # end exclusive
+    assert entry_window_allows(at(6), 7, 19) is False
+    assert entry_window_allows(at(3), 0, 24) is True   # all day default
+    assert entry_window_allows(at(3), 19, 7) is True   # invalid window -> open
 
 
 def test_bucket_breach():

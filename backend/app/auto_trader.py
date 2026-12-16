@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException
 
 from app.core.config import get_settings
+from app.risk_guards import entry_window_allows
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/mt5/trade/auto", tags=["mt5-demo-auto"])
@@ -222,6 +223,24 @@ async def _risk_delete(key: str) -> None:
         logger.exception("risk_state delete failed for %s", key)
 
 
+def _entry_window_cached() -> tuple[int, int]:
+    cached = _state.get("entry_window")
+    if cached:
+        return int(cached[0]), int(cached[1])
+    settings = get_settings()
+    return int(settings.demo_entry_window_start_hour), int(settings.demo_entry_window_end_hour)
+
+
+async def _load_entry_window() -> tuple[int, int]:
+    start = await _risk_get("entry_window_start")
+    end = await _risk_get("entry_window_end")
+    settings = get_settings()
+    s = int(start) if start is not None else int(settings.demo_entry_window_start_hour)
+    e = int(end) if end is not None else int(settings.demo_entry_window_end_hour)
+    _state["entry_window"] = (s, e)
+    return s, e
+
+
 def _runtime_enabled() -> bool:
     if _state["runtime_enabled"] is None:
         _state["runtime_enabled"] = bool(get_settings().enable_demo_auto_trade)
@@ -255,6 +274,11 @@ def _status() -> dict:
         "week_realized_usd": _state["week_realized_usd"],
         "weekly_halt_active": bool(_state["weekly_halt"]),
         "guard_ctx": _state.get("guard_ctx"),
+        "entry_window": {
+            "start_hour": _entry_window_cached()[0],
+            "end_hour": _entry_window_cached()[1],
+            "in_window": entry_window_allows(datetime.now(timezone.utc), *_entry_window_cached()),
+        },
         "note": (
             "Demo auto-trader (Phase 1 validated exits): XAU/USD Donchian and USD/JPY "
             "session only, one order per signal, broker stop attached, no fixed "
@@ -282,6 +306,15 @@ async def auto_toggle(payload: dict) -> dict:
     if "quantity" in payload:
         _state["quantity_override"] = max(1, min(int(payload["quantity"]), 2))
         _record(f"Orders-per-signal set to {_state['quantity_override']}x by owner.")
+    if "entry_window_start" in payload or "entry_window_end" in payload:
+        start_h = int(payload.get("entry_window_start", _entry_window_cached()[0]))
+        end_h = int(payload.get("entry_window_end", _entry_window_cached()[1]))
+        if not (0 <= start_h < end_h <= 24):
+            raise HTTPException(status_code=400, detail="Entry window must satisfy 0 <= start < end <= 24 (UTC hours).")
+        await _risk_set("entry_window_start", float(start_h))
+        await _risk_set("entry_window_end", float(end_h))
+        _state["entry_window"] = (start_h, end_h)
+        _record(f"Entry window set to {start_h:02d}:00-{end_h:02d}:00 UTC by owner.")
     if payload.get("flatten"):
         # Kill-switch flatten option: close every bot-opened position now.
         try:
@@ -535,6 +568,17 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
             "(XAU/USD Donchian, USD/JPY session). Experimental pairs stay manual/shadow."
         )
         return
+    # Owner entry window (UTC): outside your hours, no new auto entries.
+    from app.risk_guards import entry_window_allows
+
+    ws, we = _entry_window_cached()
+    if not entry_window_allows(datetime.now(timezone.utc), ws, we):
+        _state["last_action"] = (
+            f"No order ({instrument}): outside your entry window "
+            f"({ws:02d}:00-{we:02d}:00 UTC). Entries resume at {ws:02d}:00 UTC."
+        )
+        return
+
     blocked_event = await _news_blackout(instrument)
     if blocked_event:
         _record(f"News blackout ({instrument}): {blocked_event} within 1h — no new auto entry.")
@@ -891,6 +935,7 @@ async def _tick() -> None:
             await _notify("Tembo auto-trader halted (loss limit)", halt_reason + " No new auto trades until the window resets.", "tembo-auto-halt")
         return
 
+    await _load_entry_window()
     for instrument in _auto_instruments():
         try:
             await _place_for_instrument(trade, settings, instrument)
