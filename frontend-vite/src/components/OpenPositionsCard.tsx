@@ -266,9 +266,9 @@ export default function OpenPositionsCard({
                   r >= 2
                     ? 'well in profit — Lock profit trails your stop up'
                     : r >= 1
-                      ? 'past +1R — Lock profit to breakeven now'
+                      ? 'past +1R — Lock profit secures the gain'
                       : r >= 0
-                        ? 'in profit, let it run'
+                        ? 'in profit — Lock profit secures half the gain'
                         : 'losing — stop intact, no panic needed';
                 return (
                   <>

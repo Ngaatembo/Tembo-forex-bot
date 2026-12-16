@@ -68,25 +68,28 @@ def _fmt(value: float | None, instrument: str) -> str:
     return "—" if value is None else f"{value:,.{_digits(instrument)}f}"
 
 
+HEADS_UP_MINUTES = (55, 57, 59)  # reminders until the candle closes
+
+
 def due_jobs(now: datetime) -> list[tuple[str, str]]:
     """Which jobs should run at `now` (UTC). Returns (job, slot_key) pairs not yet done."""
     jobs = []
-    if now.minute == HEADS_UP_MINUTE:
+    if now.minute in HEADS_UP_MINUTES:
         close_at = (now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).isoformat()
-        jobs.append(("heads_up", f"heads_up:{close_at}"))
+        jobs.append(("heads_up", f"heads_up:{close_at}:{now.minute}"))
     if now.minute in (CONFIRM_MINUTE, CONFIRM_MINUTE + 1):
         closed_at = now.replace(minute=0, second=0, microsecond=0).isoformat()
         jobs.append(("confirm", f"confirm:{closed_at}"))
     return [(job, slot) for job, slot in jobs if slot not in _done_slots]
 
 
-def heads_up_message(instrument: str, direction: str, price: float, close_at: datetime, forward_test: bool) -> dict:
+def heads_up_message(instrument: str, direction: str, price: float, close_at: datetime, forward_test: bool, minutes_left: int = 5) -> dict:
     code = CODES.get(instrument, instrument)
     return {
         "title": f"Heads-up: {code} may signal {direction}",
         "body": (
-            f"{code} is breaking out at {_fmt(price, instrument)} with about 5 minutes left in the H1 candle. "
-            "Tembo confirms when the candle closes on the hour"
+            f"{code} is breaking out at {_fmt(price, instrument)} with about {minutes_left} minute(s) left in the H1 candle. "
+            "Be ready at the close — Tembo confirms on the hour, and late entries expire instead of chasing."
             + (" (forward test, demo only)." if forward_test else ".")
         ),
         "tag": f"tembo-{code}-{close_at:%Y%m%d%H}",
@@ -114,7 +117,7 @@ def signal_message(instrument: str, decision: dict) -> dict:
 
 def no_confirm_message(instrument: str, decision: dict) -> dict:
     code = CODES.get(instrument, instrument)
-    reason = (decision.get("trade_plan") or {}).get("reason") or decision.get("message") or "The setup did not hold at the close."
+    reason = (decision.get("trade_plan") or {}).get("reason") or decision.get("decision_reason") or decision.get("message") or "The setup did not hold at the close."
     return {
         "title": f"No signal on {code} after all",
         "body": f"The heads-up did not confirm at the candle close. {reason}",
@@ -146,7 +149,9 @@ async def heads_up_check(now: datetime) -> list[dict]:
     from app.technical_engine.features import calculate_feature_snapshots
 
     for instrument in ALERT_INSTRUMENTS:
-        key = (instrument, close_at.isoformat())
+        # One reminder per slot (55/57/59) until the candle closes: the user
+        # asked to keep being told until they can act, not a single ping.
+        key = (instrument, close_at.isoformat(), now.minute)
         if key in _heads_up_sent:
             continue
         try:
@@ -179,7 +184,8 @@ async def heads_up_check(now: datetime) -> list[dict]:
             if macro.level in {"HIGH", "MEDIUM", "UNKNOWN"}:
                 continue  # Tembo would block it at the close anyway
 
-            payload = heads_up_message(instrument, result.direction, price, close_at, forward)
+            payload = heads_up_message(instrument, result.direction, price, close_at, forward,
+                                       minutes_left=max(1, int((close_at - now).total_seconds() // 60)))
             await _deliver(payload)
             _heads_up_sent[key] = result.direction
             sent.append(payload)
@@ -204,7 +210,7 @@ async def confirm_check(now: datetime) -> list[dict]:
             eligible = (decision.get("paper_eligibility") or {}).get("eligible")
             if decision.get("decision") in {"BUY", "SELL"} and eligible:
                 payload = signal_message(instrument, decision)
-            elif (instrument, closed_at.isoformat()) in _heads_up_sent:
+            elif any(k[0] == instrument and k[1] == closed_at.isoformat() for k in _heads_up_sent):
                 payload = no_confirm_message(instrument, decision)
             else:
                 continue
