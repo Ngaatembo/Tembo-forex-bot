@@ -101,6 +101,15 @@ def _verify(token: str) -> dict:
         ) from exc
 
 
+def _per_order_risk_usd(balance: float) -> float:
+    """Per-order risk budget: flat USD override when configured, else % of balance."""
+    settings = get_settings()
+    flat = float(getattr(settings, "demo_execution_risk_usd", 0) or 0)
+    if flat > 0:
+        return flat
+    return balance * (settings.demo_execution_risk_pct / 100.0)
+
+
 def _round_step(value: float, step: float) -> float:
     if step <= 0:
         return value
@@ -227,7 +236,7 @@ async def _build_proposal() -> dict:
                 }
 
     balance = float(account["balance"])
-    risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    risk_usd = _per_order_risk_usd(balance)
     stop_distance = abs(float(entry) - float(stop))
     if stop_distance <= 0:
         return {"available": False, "instrument": instrument, "reason": "Stop distance is zero; refusing to size."}
@@ -272,7 +281,7 @@ async def _build_proposal() -> dict:
         "stop_loss": float(stop),
         "take_profit": float(target) if target is not None else None,
         "risk_usd": round(lots * loss_per_lot, 2),
-        "risk_pct": settings.demo_execution_risk_pct,
+        "risk_pct": round(lots * loss_per_lot / balance * 100, 3) if balance else settings.demo_execution_risk_pct,
         "stop_distance": round(stop_distance, 5),
         "account": {
             "login": int(account["login"]),
@@ -498,7 +507,7 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1, bypass_pr
     # demo_execution_max_total_risk_pct (5%) of the balance. Quantity is
     # capped down to what the bound allows; the card shows the exact total
     # risk before the PIN press.
-    per_order_risk_usd = balance * (settings.demo_execution_risk_pct / 100.0)
+    per_order_risk_usd = _per_order_risk_usd(balance)
     risk_budget_usd = balance * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
     same_dir = [p for p in positions.get("positions", [])
                 if p.get("symbol") == contract["symbol"] and p.get("type") == direction]
@@ -562,7 +571,7 @@ async def _build_briefing_proposal(instrument: str, quantity: int = 1, bypass_pr
         "stop_loss": float(stop),
         "take_profit": float(target) if target is not None else None,
         "risk_usd": round(lots * loss_per_lot, 2),
-        "risk_pct": settings.demo_execution_risk_pct,
+        "risk_pct": round(lots * loss_per_lot / balance * 100, 3) if balance else settings.demo_execution_risk_pct,
         "quantity": quantity,
         "total_volume": round(lots * quantity, 2),
         "total_risk_usd": round(lots * loss_per_lot * quantity, 2),

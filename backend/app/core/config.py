@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     demo_execution_instrument: str = "USD/JPY"
     demo_execution_config_id: str = "vsc_exp4_usdjpy_h1_breakout_55"
     demo_execution_risk_pct: float = 0.5
+    # Flat-dollar risk override (owner request): when > 0, each order is
+    # sized to risk exactly this many USD at its stop instead of a % of
+    # balance. 0 = percentage mode. Note broker volume_min may make tiny
+    # flat risks unsizeable on wide-stop signals (builder refuses).
+    demo_execution_risk_usd: float = 0.0
     demo_execution_max_lots: float = 0.05
     # One signal may place several identical demo orders (each with SL/TP) so
     # a strong signal can be sized up: quantity MULTIPLIES exposure (each

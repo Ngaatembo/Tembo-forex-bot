@@ -723,7 +723,11 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
 
             # The plan guides ALL filled orders of this signal, so its risk
             # is per-order risk x fills (2 x 0.5% = 1%), not one order's.
-            plan_risk_pct = round(float(settings.demo_execution_risk_pct) * len(filled), 4)
+            _bal = float(account["balance"])
+            _eff_pct = (float(settings.demo_execution_risk_usd) / _bal * 100.0
+                        if float(getattr(settings, "demo_execution_risk_usd", 0) or 0) > 0
+                        else float(settings.demo_execution_risk_pct))
+            plan_risk_pct = round(_eff_pct * len(filled), 4)
             errors = validate_plan(signed["direction"], float(fill_price), stop, target, plan_risk_pct)
             if not errors:
                 db.add(TradeCompanionPlan(
