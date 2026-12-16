@@ -1,0 +1,52 @@
+{
+ "experiment": "exit_variant_comparison",
+ "variant": "50% at +1R (TP1), remainder validated exit with BE+costs stop after fill",
+ "assumptions": [
+  "each leg pays the full round-trip cost (two tickets, two spreads)",
+  "pessimistic intrabar ordering: breakeven breach on the TP fill bar counts",
+  "TP fills only on bars before the validated exit bar",
+  "same entries as the validated simulation; prices exogenous"
+ ],
+ "setups": [
+  {
+   "setup": "donchian_24_12_ema200",
+   "instrument": "XAU/USD",
+   "validated": {
+    "trades": 215,
+    "win_rate": 0.3674,
+    "profit_factor": 1.4921,
+    "expectancy_r": 0.2234,
+    "compounded_pct": 56.82,
+    "max_dd_pct": 8.69
+   },
+   "tp1_ladder": {
+    "trades": 215,
+    "win_rate": 0.4698,
+    "profit_factor": 1.2774,
+    "expectancy_r": 0.1104,
+    "compounded_pct": 25.07,
+    "max_dd_pct": 5.84
+   }
+  },
+  {
+   "setup": "session_v3turbo",
+   "instrument": "USD/JPY",
+   "validated": {
+    "trades": 279,
+    "win_rate": 0.3405,
+    "profit_factor": 1.562,
+    "expectancy_r": 0.2874,
+    "compounded_pct": 107.36,
+    "max_dd_pct": 11.28
+   },
+   "tp1_ladder": {
+    "trades": 279,
+    "win_rate": 0.509,
+    "profit_factor": 1.0152,
+    "expectancy_r": 0.0054,
+    "compounded_pct": 0.41,
+    "max_dd_pct": 15.15
+   }
+  }
+ ]
+}
