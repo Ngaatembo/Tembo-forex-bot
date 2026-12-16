@@ -187,18 +187,18 @@ export default function SignalTradeCard({
             <KV k="Risk if stopped" v={<span className="num">{money(proposal.risk_usd)}</span>} />
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted">Orders under this signal:</span>
-            {[1, 2].map((n) => (
-              <button
-                key={n}
-                onClick={() => setQty(n)}
-                className={`num rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                  qty === n ? 'border-gold/60 bg-gold-soft text-gold' : 'border-line-2 bg-panel text-muted hover:text-fg'
-                }`}
-              >
-                {n}×
-              </button>
-            ))}
+            <span className="text-xs font-medium text-muted">Number of trades for this signal (type 1–10):</span>
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={qty}
+              onChange={(e) => {
+                const n = parseInt(e.target.value, 10);
+                if (!Number.isNaN(n)) setQty(Math.max(1, Math.min(10, n)));
+              }}
+              className="num w-16 rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-sm text-fg outline-none focus:border-gold"
+            />
             <span className="text-xs text-muted">
               = {proposal.total_volume} lots total · risk {money(proposal.total_risk_usd)} ({proposal.total_risk_pct}% if
               all stopped). Each order risks {proposal.risk_pct}% — ×{proposal.quantity ?? qty} multiplies profit

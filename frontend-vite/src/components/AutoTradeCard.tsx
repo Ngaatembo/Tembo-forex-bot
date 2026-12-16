@@ -200,22 +200,20 @@ export default function AutoTradeCard({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-muted">Orders per signal:</span>
-        {[1, 2].map((n) => (
-          <button
-            key={n}
-            onClick={() => void setQuantity(n)}
-            disabled={busy}
-            className={`num rounded-lg border px-2.5 py-1 text-xs font-medium ${
-              (status?.auto_quantity ?? 2) === n
-                ? 'border-gold/60 bg-gold-soft text-gold'
-                : 'border-line-2 bg-panel text-muted hover:text-fg'
-            }`}
-          >
-            {n}×
-          </button>
-        ))}
-        <span className="text-xs text-muted">each order 0.5% risk, total capped at 1% per direction — pick how many trades Tembo places per signal</span>
+        <span className="text-xs font-medium text-muted">Number of trades per signal (type 1–10):</span>
+        <input
+          type="number"
+          min={1}
+          max={10}
+          defaultValue={status?.auto_quantity ?? 2}
+          key={status?.auto_quantity ?? 2}
+          onBlur={(e) => {
+            const n = parseInt(e.target.value, 10);
+            if (!Number.isNaN(n)) void setQuantity(Math.max(1, Math.min(10, n)));
+          }}
+          className="num w-16 rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-sm text-fg outline-none focus:border-gold"
+        />
+        <span className="text-xs text-muted">each order 0.5% risk, total capped at 1% per direction — Tembo caps the count to fit the cap</span>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

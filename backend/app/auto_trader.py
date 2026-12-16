@@ -53,7 +53,7 @@ _state: dict = {
 
 def _effective_quantity() -> int:
     raw = _state.get("quantity_override") or get_settings().demo_auto_quantity or 1
-    return max(1, min(int(raw), 2))
+    return max(1, min(int(raw), 10))
 
 # Continuous partial-take ladder: (R threshold, fraction of CURRENT volume).
 PARTIAL_LADDER = [(1.0, 0.25), (2.0, 0.5), (3.0, 0.5)]
@@ -304,7 +304,7 @@ async def auto_toggle(payload: dict) -> dict:
     if not hmac.compare_digest(str(payload.get("pin", "")), settings.demo_execution_pin):
         raise HTTPException(status_code=403, detail="Wrong trade PIN.")
     if "quantity" in payload:
-        _state["quantity_override"] = max(1, min(int(payload["quantity"]), 2))
+        _state["quantity_override"] = max(1, min(int(payload["quantity"]), 10))
         _record(f"Orders-per-signal set to {_state['quantity_override']}x by owner.")
     if "entry_window_start" in payload or "entry_window_end" in payload:
         start_h = int(payload.get("entry_window_start", _entry_window_cached()[0]))
