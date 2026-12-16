@@ -151,7 +151,7 @@ export default function AutoTradeCard({
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-muted">Orders per signal:</span>
-        {[1].map((n) => (
+        {[1, 2].map((n) => (
           <button
             key={n}
             onClick={() => void setQuantity(n)}
@@ -165,7 +165,7 @@ export default function AutoTradeCard({
             {n}×
           </button>
         ))}
-        <span className="text-xs text-muted">Phase 1 validated exits: one full-size order per signal, 0.5% risk</span>
+        <span className="text-xs text-muted">each order 0.5% risk, total capped at 1% per direction — pick how many trades Tembo places per signal</span>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

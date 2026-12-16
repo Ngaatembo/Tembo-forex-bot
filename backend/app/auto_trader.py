@@ -541,9 +541,10 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
         return
 
     try:
-        # Phase 1.5: one position per signal, sized at the full per-signal risk.
+        # Orders per signal: owner-chosen (1x/2x selector), still bounded by
+        # the proposal builder's per-direction 1% total-risk cap.
         proposal = await trade._build_briefing_proposal(
-            instrument, quantity=1, bypass_primary_lock=True)
+            instrument, quantity=_effective_quantity(), bypass_primary_lock=True)
     except Exception as exc:
         _state["last_action"] = f"{instrument} check failed: {type(exc).__name__} (no order sent)."
         return
@@ -628,7 +629,7 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
     else:
         target = signed.get("take_profit")
         target = float(target) if target is not None else None
-    quantity = 1
+    quantity = max(1, int(signed.get("quantity") or 1))
     magic = magic_for(strategy)
     results: list[dict] = []
     for _ in range(quantity):
