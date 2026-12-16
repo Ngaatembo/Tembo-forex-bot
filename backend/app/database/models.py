@@ -370,3 +370,12 @@ class DemoOrder(Base):
     retcode: Mapped[int | None] = mapped_column(Integer, nullable=True)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     bridge_response: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+
+class RiskState(Base):
+    """Key/value persistence for Phase 2 risk guards (start-of-day equity,
+    equity high-water mark, HWM halt flag). Survives restarts."""
+    __tablename__ = "risk_state"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -179,6 +179,49 @@ def _next_partial(r_value: float | None, taken: int, volume: float, step: float,
     return round(vol, 2)
 
 
+async def _risk_get(key: str) -> float | None:
+    try:
+        from app.database.models import RiskState
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            row = await db.get(RiskState, key)
+            return float(row.value) if row is not None and row.value is not None else None
+    except Exception:
+        logger.exception("risk_state read failed for %s", key)
+        return None
+
+
+async def _risk_set(key: str, value: float) -> None:
+    try:
+        from app.database.models import RiskState
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            row = await db.get(RiskState, key)
+            if row is None:
+                db.add(RiskState(key=key, value=float(value)))
+            else:
+                row.value = float(value)
+            await db.commit()
+    except Exception:
+        logger.exception("risk_state write failed for %s", key)
+
+
+async def _risk_delete(key: str) -> None:
+    try:
+        from app.database.models import RiskState
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            row = await db.get(RiskState, key)
+            if row is not None:
+                await db.delete(row)
+                await db.commit()
+    except Exception:
+        logger.exception("risk_state delete failed for %s", key)
+
+
 def _runtime_enabled() -> bool:
     if _state["runtime_enabled"] is None:
         _state["runtime_enabled"] = bool(get_settings().enable_demo_auto_trade)
@@ -211,6 +254,7 @@ def _status() -> dict:
         "daily_halt_active": bool(_state["daily_halt"]),
         "week_realized_usd": _state["week_realized_usd"],
         "weekly_halt_active": bool(_state["weekly_halt"]),
+        "guard_ctx": _state.get("guard_ctx"),
         "note": (
             "Demo auto-trader (Phase 1 validated exits): XAU/USD Donchian and USD/JPY "
             "session only, one order per signal, broker stop attached, no fixed "
@@ -238,6 +282,24 @@ async def auto_toggle(payload: dict) -> dict:
     if "quantity" in payload:
         _state["quantity_override"] = max(1, min(int(payload["quantity"]), 2))
         _record(f"Orders-per-signal set to {_state['quantity_override']}x by owner.")
+    if payload.get("flatten"):
+        # Kill-switch flatten option: close every bot-opened position now.
+        try:
+            from app.api.routes import mt5_trade as _trade
+
+            body = await _trade._bridge_get("/positions")
+            closed_n = 0
+            for p in body.get("positions", []):
+                if not is_bot_position(p):
+                    continue
+                res = await _trade.demo_trade_close(
+                    {"pin": settings.demo_execution_pin, "ticket": int(p["ticket"]),
+                     "comment": "TEMBO manual"})
+                closed_n += int(res.get("closed_count") or 0)
+            _record(f"FLATTEN: closed {closed_n} bot position(s) via kill-switch option.")
+            await _notify("Tembo flattened bot positions", f"Closed {closed_n} bot position(s).", "tembo-auto-flatten")
+        except Exception:
+            logger.exception("Kill-switch flatten failed.")
     if "enabled" in payload:
         enabled = bool(payload.get("enabled"))
         _state["runtime_enabled"] = enabled
@@ -248,6 +310,12 @@ async def auto_toggle(payload: dict) -> dict:
         )
         await _flush_logs()
         logger.info("Demo auto-trader %s by owner toggle.", "enabled" if enabled else "STOPPED")
+        if enabled:
+            # Manual restart semantics for the HWM kill: re-enabling by the
+            # owner clears the halt and re-anchors the high-water mark.
+            await _risk_delete("hwm_halt")
+            await _risk_delete("hwm_equity")
+            _record("HWM halt cleared by owner re-enable (manual restart).")
     return _status()
 
 
@@ -424,6 +492,11 @@ async def _manage_positions(trade, settings, deals: list[dict]) -> None:
 async def _news_blackout(instrument: str) -> str | None:
     """Event name if a HIGH central-bank decision for this pair's currencies
     lands within 1 hour, else None. Fail-open (briefing macro gate remains)."""
+    from app.risk_guards import nfp_window_reason
+
+    nfp = nfp_window_reason(datetime.now(timezone.utc))
+    if nfp:
+        return nfp
     try:
         from app.news_engine.context import get_upcoming_macro_events
 
@@ -446,6 +519,16 @@ VALIDATED_AUTO_INSTRUMENTS = {"XAU/USD": "donchian", "USD/JPY": "session"}
 
 
 async def _place_for_instrument(trade, settings, instrument: str) -> None:
+    ctx = _state.get("guard_ctx") or {}
+    if ctx.get("pause_active"):
+        _state["last_action"] = (
+            f"No order ({instrument}): loss pause — {ctx.get('loss_streak', 3)} consecutive bot losses "
+            "within 24h. Auto entries paused."
+        )
+        return
+    if int(ctx.get("bot_open_count") or 0) >= 3:
+        _state["last_action"] = f"No order ({instrument}): max bot positions (3) already open."
+        return
     if instrument not in VALIDATED_AUTO_INSTRUMENTS:
         _state["last_action"] = (
             f"No order ({instrument}): Phase 1 restricts auto entries to validated pairs "
@@ -466,6 +549,18 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
         return
     if not proposal.get("available"):
         _state["last_action"] = f"No order ({instrument}): {proposal.get('reason') or 'no signal.'}"
+        return
+
+    # USD-bucket cap: existing bot risk + this order must stay <= 1.5% equity.
+    from app.risk_guards import bucket_breach
+
+    if bucket_breach(float(ctx.get("bucket_risk_usd") or 0),
+                     float(proposal.get("total_risk_usd") or proposal.get("risk_usd") or 0),
+                     float(ctx.get("equity_now") or 0)):
+        _state["last_action"] = (
+            f"No order ({instrument}): USD-bucket cap — open bot risk "
+            f"${float(ctx.get('bucket_risk_usd') or 0):,.2f} + this signal would exceed 1.5% of equity."
+        )
         return
 
     signed = trade._verify(str(proposal.get("token", "")).strip())
@@ -627,6 +722,112 @@ async def _place_for_instrument(trade, settings, instrument: str) -> None:
         )
 
 
+async def _evaluate_guards(trade, settings, hist: dict, balance_now: float, equity_now: float) -> dict:
+    """Phase 2 equity guards. Returns a context dict for placement checks;
+    flatten_and_halt=True means bot positions were flattened and no new
+    entries may be placed this tick."""
+    from app.risk_guards import (
+        HWM_DRAWDOWN_PCT,
+        MAX_BOT_POSITIONS,
+        consecutive_losses,
+        equity_breach,
+        pause_active,
+        position_nets,
+        server_day_key,
+    )
+
+    now = datetime.now(timezone.utc)
+    now_ts = int(now.timestamp())
+    offset = int(hist.get("server_utc_offset_seconds") or 7200)
+    day_key = server_day_key(now, offset)
+    sod_key = f"sod_equity:{day_key}"
+    sod = await _risk_get(sod_key)
+    if sod is None:
+        sod = equity_now
+        await _risk_set(sod_key, sod)
+    hwm = await _risk_get("hwm_equity")
+    if hwm is None or equity_now > hwm:
+        hwm = equity_now
+        await _risk_set("hwm_equity", hwm)
+    was_hwm_halt = bool(await _risk_get("hwm_halt"))
+    hwm_halt = was_hwm_halt or equity_breach(equity_now, hwm, HWM_DRAWDOWN_PCT)
+    if hwm_halt and not was_hwm_halt:
+        await _risk_set("hwm_halt", 1.0)
+    daily_equity_halt = equity_breach(equity_now, sod, 2.0)
+
+    pos_now = await trade._bridge_get("/positions")
+    bot_pos = [p for p in pos_now.get("positions", []) if is_bot_position(p)]
+
+    # Consecutive-loss pause from real bot position outcomes.
+    streak = 0
+    last_loss_ts = 0
+    paused = False
+    try:
+        from sqlalchemy import select
+
+        from app.database.models import DemoOrder
+        from app.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            tickets = (await db.execute(
+                select(DemoOrder.ticket).where(DemoOrder.ticket.is_not(None)).limit(300)
+            )).scalars().all()
+        nets = position_nets(hist.get("deals", []), {int(t) for t in tickets if t})
+        streak = consecutive_losses([n for _, n in nets])
+        last_loss_ts = nets[-1][0] if nets and streak > 0 else 0
+        paused = pause_active(streak, last_loss_ts, now_ts)
+    except Exception:
+        logger.exception("Consecutive-loss evaluation failed; treating as not paused.")
+
+    # USD-bucket open risk (all tracked pairs are USD-quoted).
+    bucket_risk = 0.0
+    try:
+        risk_map = await trade.initial_risk_map([int(p["ticket"]) for p in bot_pos])
+        contracts: dict[str, dict] = {}
+        for p in bot_pos:
+            sym = p["symbol"]
+            if sym not in contracts:
+                contracts[sym] = await trade._bridge_get("/symbol", {"symbol": sym})
+            dist = risk_map.get(int(p["ticket"])) or trade.fallback_risk_distance(p)
+            ts = float(contracts[sym].get("tick_size") or contracts[sym].get("point") or 0)
+            tv = float(contracts[sym].get("tick_value") or 0)
+            if dist and ts > 0 and tv > 0:
+                bucket_risk += (float(dist) / ts) * tv * float(p["volume"])
+    except Exception:
+        logger.exception("Bucket-risk evaluation failed; assuming 0 (placement caps still apply).")
+
+    ctx = {
+        "equity_now": round(equity_now, 2),
+        "sod_equity": round(float(sod), 2),
+        "hwm_equity": round(float(hwm), 2),
+        "hwm_halt": bool(hwm_halt),
+        "daily_equity_halt": bool(daily_equity_halt),
+        "bot_open_count": len(bot_pos),
+        "bucket_risk_usd": round(bucket_risk, 2),
+        "loss_streak": streak,
+        "pause_active": bool(paused),
+        "flatten_and_halt": False,
+    }
+
+    if daily_equity_halt or hwm_halt:
+        closed_n = 0
+        for p in bot_pos:
+            try:
+                res = await trade.demo_trade_close(
+                    {"pin": settings.demo_execution_pin, "ticket": int(p["ticket"]),
+                     "comment": "TEMBO riskflat"})
+                closed_n += int(res.get("closed_count") or 0)
+            except Exception:
+                logger.exception("Risk flatten close failed for ticket %s.", p.get("ticket"))
+        reason = ("HWM drawdown kill (-8% from peak): manual restart required."
+                  if hwm_halt else
+                  f"Daily equity stop: equity ${equity_now:,.2f} vs start-of-day ${float(sod):,.2f} (-2%).")
+        ctx["flatten_and_halt"] = True
+        _record(f"RISK GUARD: {reason} Flattened {closed_n} bot position(s); no new auto trades.")
+        await _notify("Tembo risk guard triggered", f"{reason} Flattened {closed_n} bot position(s).", "tembo-risk-guard")
+    return ctx
+
+
 async def _tick() -> None:
     settings = get_settings()
     _state["last_check_at"] = datetime.now(timezone.utc).isoformat()
@@ -659,6 +860,16 @@ async def _tick() -> None:
     # Plan reconciliation first, so phantom guides never block placement.
     await _reconcile_plans(trade, settings)
     await _manage_positions(trade, settings, deals)
+
+    # Phase 2 equity guards (flatten + halt on breach; context for placement).
+    try:
+        equity_now = float(acct_now.get("equity") or balance_now)
+        guard_ctx = await _evaluate_guards(trade, settings, hist, balance_now, equity_now)
+        _state["guard_ctx"] = guard_ctx
+        if guard_ctx.get("flatten_and_halt"):
+            return
+    except Exception:
+        logger.exception("Risk-guard evaluation failed; proceeding with realized halts only.")
 
     day_key = datetime.now(timezone.utc).date().isoformat()
     daily_limit = -balance_now * (float(settings.demo_execution_max_total_risk_pct) / 100.0)
